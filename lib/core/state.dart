@@ -224,21 +224,23 @@ class Repo {
         'purpose': purpose,
         'items': [
           for (final l in lines)
-            {'item': {'id': l.itemId}, 'description': l.description, 'quantity': l.qty, 'unitOfMeasure': l.uom}
+            // Backend DTO: ItemRequisitionLineRequest {itemId, quantity, description}.
+            // No stock check: in-stock and out-of-stock items can both be requested.
+            {'itemId': l.itemId, 'quantity': l.qty, 'description': l.description}
         ],
       });
   Future<void> storesReview(int id, String by, List<Map<String, dynamic>> lines) =>
-      api.post('/requisitions/$id/stores-review', query: {'stockController': by}, body: lines);
+      api.put('/requisitions/$id/stores-review', query: {'stockController': by}, body: lines);
   Future<void> submitRequisition(int id, String by) =>
-      api.post('/requisitions/$id/submit', query: {'stockController': by});
+      api.put('/requisitions/$id/submit', query: {'stockController': by});
   Future<void> headApprove(int id, String by, String comments) =>
-      api.post('/requisitions/$id/head/approve', query: {'headName': by, 'comments': comments});
+      api.put('/requisitions/$id/head-approve', query: {'headName': by, 'comments': comments});
   Future<void> headReject(int id, String by, String comments) =>
-      api.post('/requisitions/$id/head/reject', query: {'headName': by, 'comments': comments});
+      api.put('/requisitions/$id/head-reject', query: {'headName': by, 'comments': comments});
   Future<void> omApprove(int id, String by, String comments) =>
-      api.post('/requisitions/$id/operations-manager/approve', query: {'operationsManager': by, 'comments': comments});
+      api.put('/requisitions/$id/operations-manager-approve', query: {'operationsManager': by, 'comments': comments});
   Future<void> omReject(int id, String by, String comments) =>
-      api.post('/requisitions/$id/operations-manager/reject', query: {'operationsManager': by, 'comments': comments});
+      api.put('/requisitions/$id/operations-manager-reject', query: {'operationsManager': by, 'comments': comments});
 
   // stock issues
   Future<List<StockIssue>> issues() async => _list(await api.get('/stock-issues'), StockIssue.fromJson);
