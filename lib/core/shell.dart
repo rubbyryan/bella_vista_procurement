@@ -44,7 +44,13 @@ List<NavItem> navFor(Role r) => switch (r) {
 };
 
 bool canOpen(Role r, String path) {
-  if (path.startsWith('/app/purchase-')) return navFor(r).any((n) => n.path == '/app/purchases');
+  final nav = navFor(r);
+  // Receiving a delivery starts on the purchase order page, so anyone who
+  // records deliveries (e.g. Security) may open a purchase order.
+  if (path.startsWith('/app/purchase-orders/')) {
+    return nav.any((n) => n.path == '/app/purchases' || n.path == '/app/deliveries');
+  }
+  if (path.startsWith('/app/purchase-')) return nav.any((n) => n.path == '/app/purchases');
   return navFor(r).any((n) => path.startsWith(n.path));
 }
 
@@ -65,9 +71,14 @@ class AppShell extends ConsumerWidget {
     if (me == null) return const Scaffold(body: SizedBox());
     final w = MediaQuery.sizeOf(context).width;
     final items = navFor(me.role);
+    final isPhone = w < 600;
+    // Phone bottom bar: up to 4 pages, then "More" (opens the full menu) when
+    // the role has more pages than fit, otherwise "Me" (Settings).
+    final nonSettings = items.where((n) => !n.path.endsWith('settings')).toList();
+    final hasMore = nonSettings.length > 4;
     final mobileItems = <NavItem>[
-      ...items.where((n) => !n.path.endsWith('settings')).take(4),
-      items.last, // Settings = "Me"
+      ...nonSettings.take(4),
+      hasMore ? const NavItem('#more', 'More', Icons.menu_rounded) : items.last,
     ];
 
     String normalised() {
@@ -88,7 +99,16 @@ class AppShell extends ConsumerWidget {
 
     final appBar = AppBar(
       automaticallyImplyLeading: false,
-      titleSpacing: 12,
+      leading: isPhone
+          ? Builder(
+              builder: (c) => IconButton(
+                tooltip: 'Menu',
+                icon: const Icon(Icons.menu_rounded),
+                onPressed: () => Scaffold.of(c).openDrawer(),
+              ),
+            )
+          : null,
+      titleSpacing: isPhone ? 0 : 12,
       title: Row(children: [
         const LogoBadge(size: 34),
         const SizedBox(width: 10),
@@ -196,19 +216,84 @@ class AppShell extends ConsumerWidget {
       nav = const SizedBox.shrink();
     }
 
-    final sel = selected(mobileItems);
+    // Phone drawer: every page this role can open.
+    Widget? drawer;
+    if (isPhone) {
+      final dsel = selected(items);
+      drawer = Drawer(
+        backgroundColor: _sidebarColor(context),
+        child: SafeArea(
+          child: Column(children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+              child: Row(children: [
+                const LogoBadge(size: 34),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(me.name, overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: Colors.white, fontFamily: 'Poppins', fontWeight: FontWeight.w600)),
+                    Text(me.roleTitle, overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: Colors.white.withValues(alpha: 0.75), fontSize: 12)),
+                  ]),
+                ),
+              ]),
+            ),
+            const Divider(color: Colors.white24),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                children: [
+                  for (var i = 0; i < items.length; i++)
+                    Builder(builder: (c) => ListTile(
+                      leading: Icon(items[i].icon, color: Colors.white),
+                      title: Text(items[i].label, style: const TextStyle(color: Colors.white, fontFamily: 'Poppins', fontSize: 14)),
+                      selected: i == dsel,
+                      selectedTileColor: Colors.white.withValues(alpha: 0.16),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      onTap: () {
+                        Navigator.of(c).pop(); // close the drawer
+                        context.go(items[i].path);
+                      },
+                    )),
+                ],
+              ),
+            ),
+            ListTile(
+              leading: const Icon(Icons.logout_rounded, color: Colors.white),
+              title: const Text('Switch user', style: TextStyle(color: Colors.white)),
+              onTap: () => ref.read(sessionProvider.notifier).logout(),
+            ),
+          ]),
+        ),
+      );
+    }
+
+    var sel = selected(mobileItems);
+    // On a page that is only in the drawer, highlight "More".
+    if (sel < 0 && hasMore) sel = mobileItems.length - 1;
     return Scaffold(
       appBar: appBar,
+      drawer: drawer,
       body: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [nav, Expanded(child: child)]),
-      bottomNavigationBar: w < 600
-          ? NavigationBar(
-        selectedIndex: sel < 0 ? 0 : sel,
-        onDestinationSelected: (i) => context.go(mobileItems[i].path),
-        destinations: [
-          for (final n in mobileItems)
-            NavigationDestination(icon: Icon(n.icon), label: n.path.endsWith('settings') ? 'Me' : n.label),
-        ],
-      )
+      bottomNavigationBar: isPhone
+          ? Builder(
+              builder: (c) => NavigationBar(
+                selectedIndex: sel < 0 ? 0 : sel,
+                onDestinationSelected: (i) {
+                  final n = mobileItems[i];
+                  if (n.path == '#more') {
+                    Scaffold.of(c).openDrawer();
+                  } else {
+                    context.go(n.path);
+                  }
+                },
+                destinations: [
+                  for (final n in mobileItems)
+                    NavigationDestination(icon: Icon(n.icon), label: n.path.endsWith('settings') ? 'Me' : n.label),
+                ],
+              ),
+            )
           : null,
     );
   }

@@ -3,6 +3,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
 import 'models.dart';
+import 'user_store.dart' show roleLabel;
 
 // ---------------------------------------------------------------------------
 // Device settings: server address and who is using the app
@@ -45,7 +46,18 @@ class Session {
 
   /// Name shown in the UI. SUPER_ADMIN and SYSTEM_ADMIN use the same admin screens
   /// but are different roles, so the title tells them apart.
-  String get roleTitle => roleCode == 'SUPER_ADMIN' ? 'Super Administrator' : role.label;
+  /// Shows the user's real backend role (e.g. "Driver", "Chef"), not the
+  /// screen set it is mapped to (several roles share the Requester screens).
+  String get roleTitle => roleCode.isEmpty ? role.label : roleLabel(roleCode);
+
+  /// True when [officer] (a requisition's requestingOfficer) is this user.
+  /// The backend records the login username (from the JWT), while older
+  /// records or other clients may hold the display name, so accept either.
+  bool owns(String officer) {
+    final o = officer.trim().toLowerCase();
+    if (o.isEmpty) return false;
+    return (username.trim().isNotEmpty && o == username.trim().toLowerCase()) || o == name.trim().toLowerCase();
+  }
 }
 
 class SessionNotifier extends Notifier<Session?> {

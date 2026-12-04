@@ -37,6 +37,16 @@ class _PoDetailPageState extends ConsumerState<PoDetailPage> {
     await _run(() => ref.read(repoProvider).createGrv(body), 'Goods received voucher created (draft).');
   }
 
+  /// A draft order cannot be received (the backend only accepts a GRV against an
+  /// ISSUED or PARTIALLY_RECEIVED order), so issue it first, then open the GRV dialog.
+  Future<void> _issueAndReceive(Session me, PurchaseOrder o, Map<int, double> received) async {
+    setState(() => _busy = true);
+    final ok = await act(context, ref, () => ref.read(repoProvider).issuePo(o.id, me.name), 'Purchase order issued to the supplier.');
+    if (!mounted) return;
+    setState(() => _busy = false);
+    if (ok) await _receive(me, o, received);
+  }
+
   @override
   Widget build(BuildContext context) {
     final me = ref.watch(sessionProvider);
@@ -68,9 +78,22 @@ class _PoDetailPageState extends ConsumerState<PoDetailPage> {
                 received[l.poLineId] = (received[l.poLineId] ?? 0) + l.accepted;
               }
             }
-            final canReceive = (me.role == Role.stores || me.role == Role.security) &&
-                (o.status == 'ISSUED' || o.status == 'PARTIALLY_RECEIVED') &&
-                o.lines.any((l) => l.quantity - (received[l.id] ?? 0) > 0);
+            final receiver = me.role == Role.stores || me.role == Role.security;
+            final outstanding = o.lines.any((l) => l.quantity - (received[l.id] ?? 0) > 0);
+            final canReceive = receiver && (o.status == 'ISSUED' || o.status == 'PARTIALLY_RECEIVED') && outstanding;
+            final canIssueAndReceive = me.role == Role.stores && o.status == 'DRAFT' && outstanding;
+            // Why receiving is (not) possible right now, shown to Stores / Security.
+            final deliveryNote = switch (o.status) {
+              _ when canReceive => 'Goods arrived? Record the delivery on a Goods Received Voucher (GRV).',
+              'DRAFT' when me.role == Role.stores =>
+                'This order is still a draft. Issue it to the supplier first, or use "Issue & receive delivery" if the goods are already here.',
+              'DRAFT' => 'This order is still a draft. The Stores Controller must issue it to the supplier before a delivery can be recorded.',
+              'CANCELLED' => 'This order was cancelled, so nothing can be received.',
+              'FULLY_RECEIVED' => 'Everything on this order has been received.',
+              _ when o.lines.isEmpty => 'This order has no lines to receive.',
+              _ when !outstanding => 'Everything on this order has been received.',
+              _ => 'A delivery cannot be recorded for this order right now.',
+            };
             return Column(children: [
               Panel(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -130,14 +153,22 @@ class _PoDetailPageState extends ConsumerState<PoDetailPage> {
                   ]),
                 ),
               ],
-              if (canReceive) ...[
+              if (receiver) ...[
                 const SizedBox(height: 16),
                 Panel(
                   title: 'Delivery',
-                  child: Row(children: [
-                    const Expanded(child: Text('Goods arrived? Record the delivery on a Goods Received Voucher (GRV).')),
-                    Builder(builder: (c) => FilledButton(
-                        style: ctaStyle(c), onPressed: _busy ? null : () => _receive(me, o, received), child: const Text('Receive delivery'))),
+                  child: Wrap(spacing: 12, runSpacing: 12, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                    ConstrainedBox(constraints: const BoxConstraints(maxWidth: 520), child: Text(deliveryNote)),
+                    if (canIssueAndReceive)
+                      Builder(builder: (c) => FilledButton(
+                          style: ctaStyle(c),
+                          onPressed: _busy ? null : () => _issueAndReceive(me, o, received),
+                          child: const Text('Issue & receive delivery')))
+                    else
+                      Builder(builder: (c) => FilledButton(
+                          style: ctaStyle(c),
+                          onPressed: (_busy || !canReceive) ? null : () => _receive(me, o, received),
+                          child: const Text('Receive delivery'))),
                   ]),
                 ),
               ],

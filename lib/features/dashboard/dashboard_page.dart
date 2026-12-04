@@ -30,7 +30,6 @@ class DashboardPage extends ConsumerWidget {
 
   List<_Work> _work(Session me, List<Requisition> reqs, List<PurchaseRequest> prs, List<PurchaseOrder> pos, List<Grv> grvs) {
     final w = <_Work>[];
-    final mine = me.name.trim().toLowerCase();
     for (final r in reqs) {
       final p = '/app/requisitions/${r.id}';
       switch (me.role) {
@@ -42,7 +41,7 @@ class DashboardPage extends ConsumerWidget {
         case Role.om:
           if (r.status == 'PENDING_OM_APPROVAL') w.add(_Work('Requisition', r.number, 'Approval needed', p, r.status, r.id));
         case Role.requester:
-          if (r.officer.trim().toLowerCase() == mine && r.status == 'REJECTED') w.add(_Work('Requisition', r.number, 'Rejected: see the comment', p, r.status, r.id));
+          if (me.owns(r.officer) && r.status == 'REJECTED') w.add(_Work('Requisition', r.number, 'Rejected: see the comment', p, r.status, r.id));
         default:
           break;
       }
@@ -115,13 +114,16 @@ class DashboardPage extends ConsumerWidget {
     final work = _work(me, reqs, prs, pos, grvs)..sort((a, b) => a.at.compareTo(b.at));
     final low = (itemsA.valueOrNull != null && balA.valueOrNull != null) ? lowStockCount(itemsA.valueOrNull!, balA.valueOrNull!) : null;
     void go(String p) => context.go(p);
+    final myReqs = me.role == Role.requester
+        ? (reqs.where((r) => me.owns(r.officer)).toList()..sort((a, b) => b.id.compareTo(a.id)))
+        : <Requisition>[];
 
     final kpis = <Widget>[
       KpiCard(label: 'Waiting for me', value: '${work.length}', icon: Icons.pending_actions_rounded, warn: work.isNotEmpty),
       if (me.role != Role.security && me.role != Role.od1 && me.role != Role.od2 && me.role != Role.ra)
         KpiCard(
           label: me.role == Role.requester ? 'My open requisitions' : 'Open requisitions',
-          value: '${reqs.where((r) => !const ['RESOLVED', 'REJECTED', 'CONVERTED_TO_PURCHASE'].contains(r.status) && (me.role != Role.requester || r.officer.trim().toLowerCase() == me.name.trim().toLowerCase())).length}',
+          value: '${reqs.where((r) => !const ['RESOLVED', 'REJECTED', 'CONVERTED_TO_PURCHASE'].contains(r.status) && (me.role != Role.requester || me.owns(r.officer))).length}',
           icon: Icons.description_rounded,
           onTap: () => go('/app/requisitions'),
         ),
@@ -162,6 +164,35 @@ class DashboardPage extends ConsumerWidget {
           ],
         ]),
       ),
+      if (me.role == Role.requester)
+        Panel(
+          title: 'My recent requisitions',
+          child: myReqs.isEmpty
+              ? Padding(
+                  padding: const EdgeInsets.all(8),
+                  child: Row(children: [
+                    const Expanded(child: Text('You have not made any requisitions yet.')),
+                    TextButton(onPressed: () => go('/app/requisitions/new'), child: const Text('New requisition')),
+                  ]),
+                )
+              : Column(children: [
+                  for (var i = 0; i < myReqs.length && i < 5; i++) ...[
+                    if (i > 0) const Divider(height: 1),
+                    ListRow(
+                      path: '/app/requisitions/${myReqs[i].id}',
+                      ref: myReqs[i].number,
+                      a: 'Requisition',
+                      b: myReqs[i].summary,
+                      chip: StatePill(myReqs[i].status),
+                    ),
+                  ],
+                  if (myReqs.length > 5)
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton(onPressed: () => go('/app/requisitions'), child: Text('View all ${myReqs.length}')),
+                    ),
+                ]),
+        ),
     ]);
   }
 }
