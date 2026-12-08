@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'admin_dashboard.dart';
 
 import '../../core/models.dart';
+import '../../core/requisition_progress.dart';
 import '../../core/state.dart';
 import '../../core/widgets.dart';
 import '../stock/stock_page.dart' show lowStockCount;
@@ -46,21 +47,25 @@ class DashboardPage extends ConsumerWidget {
           break;
       }
     }
+    // Purchase requisitions: a step is "mine" when it is open and matches my role, I have not
+    // signed this one yet, and I did not raise it (the backend enforces the same rules).
+    final myStep = switch (me.role) {
+      Role.om => 'OPERATIONS_MANAGER',
+      Role.od1 => 'OD1',
+      Role.od2 => 'OD2',
+      Role.ra => 'RA',
+      _ => null,
+    };
     for (final r in prs) {
       final p = '/app/purchase-requests/${r.id}';
-      switch (me.role) {
-        case Role.om:
-          if (r.status == 'DRAFT' || r.status == 'RETURNED_TO_OM') w.add(_Work('Purchase request', r.number, 'Submit to the directorate', p, r.status, r.id));
-        case Role.od1:
-          if (r.status == 'PENDING_DIRECTORATE_APPROVAL' && r.od1By == null) w.add(_Work('Purchase request', r.number, 'Approval needed', p, r.status, r.id));
-        case Role.od2:
-          if (r.status == 'PENDING_DIRECTORATE_APPROVAL' && r.od2By == null) w.add(_Work('Purchase request', r.number, 'Approval needed', p, r.status, r.id));
-        case Role.ra:
-          if (r.status == 'PENDING_RA_APPROVAL') w.add(_Work('Purchase request', r.number, 'Approval needed', p, r.status, r.id));
-        case Role.stores:
-          if (r.status == 'APPROVED') w.add(_Work('Purchase request', r.number, 'Create the purchase order', p, r.status, r.id));
-        default:
-          break;
+      final raisedByMe = r.raisedByUsername.isNotEmpty && r.raisedByUsername.toLowerCase() == me.username.toLowerCase();
+      if (myStep != null && r.isPending && r.approval.awaiting.contains(myStep) && !r.approval.signedBy(me.username)) {
+        w.add(_Work('Purchase requisition', r.number, 'Signature needed', p, r.status, r.id));
+      }
+      if (me.role == Role.stores) {
+        if (r.status == 'DRAFT' && raisedByMe) w.add(_Work('Purchase requisition', r.number, 'Submit for approval', p, r.status, r.id));
+        if (r.status == 'REJECTED' && raisedByMe) w.add(_Work('Purchase requisition', r.number, 'Rejected: see the reason', p, r.status, r.id));
+        if (r.status == 'APPROVED') w.add(_Work('Purchase requisition', r.number, 'Create the purchase order', p, r.status, r.id));
       }
     }
     for (final o in pos) {
@@ -123,7 +128,7 @@ class DashboardPage extends ConsumerWidget {
       if (me.role != Role.security && me.role != Role.od1 && me.role != Role.od2 && me.role != Role.ra)
         KpiCard(
           label: me.role == Role.requester ? 'My open requisitions' : 'Open requisitions',
-          value: '${reqs.where((r) => !const ['RESOLVED', 'REJECTED', 'CONVERTED_TO_PURCHASE'].contains(r.status) && (me.role != Role.requester || me.owns(r.officer))).length}',
+          value: '${reqs.where((r) => !const ['RESOLVED', 'REJECTED'].contains(r.status) && (me.role != Role.requester || me.owns(r.officer))).length}',
           icon: Icons.description_rounded,
           onTap: () => go('/app/requisitions'),
         ),
@@ -185,6 +190,7 @@ class DashboardPage extends ConsumerWidget {
                       b: myReqs[i].summary,
                       chip: StatePill(myReqs[i].status),
                     ),
+                    RequisitionProgressBar(progressFor(myReqs[i], prs: prs, pos: pos, grvs: grvs)),
                   ],
                   if (myReqs.length > 5)
                     Align(

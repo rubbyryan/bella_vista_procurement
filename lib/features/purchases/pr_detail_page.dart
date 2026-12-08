@@ -14,47 +14,43 @@ class PrDetailPage extends ConsumerStatefulWidget {
 }
 
 class _PrDetailPageState extends ConsumerState<PrDetailPage> {
-  final _comment = TextEditingController();
   bool _busy = false;
-
-  @override
-  void dispose() {
-    _comment.dispose();
-    super.dispose();
-  }
 
   Future<void> _run(Future<void> Function() f, String ok) async {
     setState(() => _busy = true);
-    final done = await act(context, ref, f, ok);
-    if (!mounted) return;
-    setState(() => _busy = false);
-    if (done) _comment.clear();
+    await act(context, ref, f, ok);
+    if (mounted) setState(() => _busy = false);
   }
 
-  List<StepInfo> _steps(PurchaseRequest p) {
-    final s = p.status;
-    final returned = s == 'RETURNED_TO_OM';
-    final early = s == 'DRAFT' || returned;
-    BVStepState od(String? by, String? rej) {
-      if (early) return rej != null && returned ? BVStepState.rejected : BVStepState.todo;
-      if (s == 'CANCELLED') return BVStepState.todo;
-      return by != null ? BVStepState.done : BVStepState.current;
-    }
-
-    final steps = <StepInfo>[
-      StepInfo('OM', early ? BVStepState.current : BVStepState.done),
-      StepInfo('OD1', od(p.od1By, p.od1RejBy)),
-      StepInfo('OD2', od(p.od2By, p.od2RejBy)),
-    ];
-    if (p.needsRa || p.raBy != null || s == 'PENDING_RA_APPROVAL') {
-      steps.add(StepInfo(
-          'RA',
-          s == 'PENDING_RA_APPROVAL'
-              ? BVStepState.current
-              : (p.raBy != null || s == 'APPROVED' || s == 'CONVERTED_TO_PO' ? BVStepState.done : BVStepState.todo)));
-    }
-    return steps;
+  /// The approval step this user signs, if any (the backend matches the user's role to the step).
+  String? _myStep(Session me) {
+    if (kApprovalStepOrder.contains(me.roleCode)) return me.roleCode;
+    return switch (me.role) {
+      Role.om => 'OPERATIONS_MANAGER',
+      Role.od1 => 'OD1',
+      Role.od2 => 'OD2',
+      Role.ra => 'RA',
+      _ => null,
+    };
   }
+
+  bool _raisedByMe(Session me, PurchaseRequest p) {
+    if (me.role != Role.stores) return false;
+    if (p.raisedByUsername.isNotEmpty) return p.raisedByUsername.toLowerCase() == me.username.trim().toLowerCase();
+    return me.owns(p.requestedBy);
+  }
+
+  List<StepInfo> _steps(PurchaseRequest p) => [
+        StepInfo(
+            'Raised',
+            switch (p.status) {
+              'DRAFT' => BVStepState.current,
+              'CANCELLED' => BVStepState.rejected,
+              _ => BVStepState.done,
+            }),
+        for (final step in p.chain) StepInfo(approvalStepLabel(step), p.stepState(step)),
+        StepInfo('Order', p.status == 'CONVERTED_TO_PO' ? BVStepState.done : (p.status == 'APPROVED' ? BVStepState.current : BVStepState.todo)),
+      ];
 
   Future<void> _createPo(Session me, PurchaseRequest p, Map<int, double> ordered) async {
     final res = await showDialog<Map<String, dynamic>>(
@@ -65,6 +61,32 @@ class _PrDetailPageState extends ConsumerState<PrDetailPage> {
     await _run(() => ref.read(repoProvider).createPurchaseOrder(res), 'Purchase order created (draft). Issue it to send it to the supplier.');
   }
 
+  Future<void> _sign(PurchaseRequest p, String step) async {
+    final res = await showSignDialog(
+      context,
+      title: 'Approve ${p.number}',
+      message: 'You are signing as ${approvalStepTitle(step)} for ${money(p.total)}. Your signature is stored with this approval.',
+    );
+    if (res == null || !mounted) return;
+    await _run(() => ref.read(repoProvider).approvePurchaseRequest(p.id, res.signature, res.comment), 'Signed and approved.');
+  }
+
+  Future<void> _reject(PurchaseRequest p) async {
+    final v = await showCommentDialog(context,
+        title: 'Reject ${p.number}',
+        message: 'A reason is required. A rejected purchase requisition is closed; the Stock Controller can raise a new one.',
+        quickReasons: const ['Price too high', 'Get more quotations', 'Budget not available', 'Not a priority now']);
+    if (v != null && mounted) await _run(() => ref.read(repoProvider).rejectPurchaseRequest(p.id, v), 'Rejected.');
+  }
+
+  Future<void> _cancel(PurchaseRequest p) async {
+    final v = await showCommentDialog(context,
+        title: 'Cancel ${p.number}',
+        message: 'Give a reason. You can raise a new purchase requisition afterwards.',
+        confirmLabel: 'Cancel purchase requisition');
+    if (v != null && mounted) await _run(() => ref.read(repoProvider).cancelPurchaseRequest(p.id, v), 'Purchase requisition cancelled.');
+  }
+
   @override
   Widget build(BuildContext context) {
     final me = ref.watch(sessionProvider);
@@ -72,7 +94,7 @@ class _PrDetailPageState extends ConsumerState<PrDetailPage> {
     final orders = ref.watch(posP).valueOrNull ?? <PurchaseOrder>[];
 
     return PageBody(
-      title: 'Purchase request',
+      title: 'Purchase requisition',
       actions: [
         OutlinedButton.icon(
           style: canvasOutlined(context),
@@ -82,12 +104,10 @@ class _PrDetailPageState extends ConsumerState<PrDetailPage> {
         ),
       ],
       children: [
-        AsyncBody<List<PurchaseRequest>>(
-          value: ref.watch(prsP),
-          onRetry: () => ref.invalidate(prsP),
-          builder: (all) {
-            final p = all.where((x) => x.id == widget.id).firstOrNull;
-            if (p == null) return const Panel(child: Text('Purchase request not found.'));
+        AsyncBody<PurchaseRequest>(
+          value: ref.watch(prByIdP(widget.id)),
+          onRetry: () => ref.invalidate(prByIdP(widget.id)),
+          builder: (p) {
             final myOrders = orders.where((o) => o.prId == p.id && o.status != 'CANCELLED').toList();
             // quantity already ordered per PR line
             final ordered = <int, double>{};
@@ -107,70 +127,70 @@ class _PrDetailPageState extends ConsumerState<PrDetailPage> {
   }
 
   Widget _body(Session me, PurchaseRequest p, List<PurchaseOrder> myOrders, Map<int, double> ordered, bool canPo) {
-    Widget decision(String title, Future<void> Function(String) approve, Future<void> Function(String) reject) => Panel(
-      title: title,
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        TextField(controller: _comment, minLines: 2, maxLines: 4, decoration: const InputDecoration(labelText: 'Your comment (optional for approval)')),
-        const SizedBox(height: 12),
-        Wrap(spacing: 12, runSpacing: 12, alignment: WrapAlignment.end, children: [
-          Builder(builder: (c) => OutlinedButton(
-              style: dangerOutlined(c),
-              onPressed: _busy
-                  ? null
-                  : () async {
-                final v = await showCommentDialog(context,
-                    title: 'Reject purchase request', message: 'A comment is required. The request goes back to the Operations Manager.');
-                if (v != null && mounted) await _run(() => reject(v), 'Rejected. Returned to the Operations Manager.');
-              },
-              child: const Text('Reject'))),
-          Builder(builder: (c) => FilledButton(
-              style: ctaStyle(c),
-              onPressed: _busy ? null : () => _run(() => approve(_comment.text), 'Approved.'),
-              child: const Text('Approve'))),
-        ]),
-      ]),
-    );
+    final myStep = _myStep(me);
+    final mine = _raisedByMe(me, p);
+    final iSigned = p.approval.signedBy(me.username);
+    final canSign = p.isPending && myStep != null && p.approval.awaiting.contains(myStep) && !iSigned && !mine;
+    final e = Theme.of(context).colorScheme.error;
 
-    final repo = ref.read(repoProvider);
     return Column(children: [
       Panel(
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
             Text(p.number, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 18)),
             StatePill(p.status),
-            Text('Total ${money(p.total)}${p.needsRa ? ' (RA approval needed)' : ''}'),
+            Text('Total ${money(p.total)}${p.needsRa ? ' (above USD 1,000: RA signs too)' : ''}'),
           ]),
           const SizedBox(height: 12),
           Wrap(spacing: 32, runSpacing: 8, children: [
             Fact('Requisition', p.requisitionNumber),
-            Fact('Requested by', p.requestedBy),
+            Fact('Raised by (Stock Controller)', p.requestedBy),
             Fact('Department', p.department),
             Fact('Date', p.date == null ? '' : dmy(p.date!)),
+            if (p.submittedAt != null) Fact('Submitted', stamp(p.submittedAt!)),
+            if (p.approvedAt != null) Fact('Approved', stamp(p.approvedAt!)),
           ]),
-          const SizedBox(height: 12),
-          Text(p.justification),
+          if (p.justification.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Text(p.justification),
+          ],
+          if (p.status == 'REJECTED' && p.rejectionReason != null) ...[
+            const SizedBox(height: 12),
+            Text('Rejected: "${p.rejectionReason}"', style: TextStyle(color: e)),
+          ],
+          if (p.status == 'CANCELLED') ...[
+            const SizedBox(height: 12),
+            Text('Cancelled${p.cancellationReason == null ? '' : ': "${p.cancellationReason}"'}', style: TextStyle(color: e)),
+          ],
           if (p.requisitionId != 0)
             TextButton(onPressed: () => context.go('/app/requisitions/${p.requisitionId}'), child: Text('Open ${p.requisitionNumber}')),
         ]),
       ),
       const SizedBox(height: 16),
       Panel(
-        title: 'Approvals',
+        title: 'Signed approvals',
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           ChainStepper(_steps(p)),
           const SizedBox(height: 8),
-          if (p.omBy != null) Text('Operations Manager: ${p.omBy}${p.omDate == null ? '' : ' (${stamp(p.omDate!)})'}${p.omComments == null ? '' : ' - "${p.omComments}"'}'),
-          if (p.od1By != null) Text('OD1: ${p.od1By}${p.od1Date == null ? '' : ' (${stamp(p.od1Date!)})'}${p.od1Comments == null ? '' : ' - "${p.od1Comments}"'}'),
-          if (p.od2By != null) Text('OD2: ${p.od2By}${p.od2Date == null ? '' : ' (${stamp(p.od2Date!)})'}${p.od2Comments == null ? '' : ' - "${p.od2Comments}"'}'),
-          if (p.raBy != null) Text('RA: ${p.raBy}${p.raDate == null ? '' : ' (${stamp(p.raDate!)})'}${p.raComments == null ? '' : ' - "${p.raComments}"'}'),
-          Builder(builder: (c) {
-            final e = Theme.of(c).colorScheme.error;
-            return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              if (p.od1RejBy != null) Text('Rejected by OD1 (${p.od1RejBy}): "${p.od1RejComments ?? ''}"', style: TextStyle(color: e)),
-              if (p.od2RejBy != null) Text('Rejected by OD2 (${p.od2RejBy}): "${p.od2RejComments ?? ''}"', style: TextStyle(color: e)),
-              if (p.raRejBy != null) Text('Rejected by RA (${p.raRejBy}): "${p.raRejComments ?? ''}"', style: TextStyle(color: e)),
-            ]);
-          }),
+          if (p.isPending && p.approval.awaiting.isNotEmpty)
+            Text('Waiting for: ${p.approval.awaiting.map(approvalStepTitle).join(' and ')}',
+                style: const TextStyle(fontWeight: FontWeight.w600)),
+          if (p.status == 'DRAFT') const Text('Draft: the Stock Controller has not submitted it for approval yet.'),
+          for (final h in p.approval.history)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                if (h.signatureId != null) ...[StoredSignature(h.signatureId!), const SizedBox(width: 12)],
+                Expanded(
+                  child: Text(
+                    '${approvalStepTitle(h.step)}: ${h.approverName} ${h.approved ? 'approved' : 'rejected'}'
+                    '${h.decidedAt == null ? '' : ' (${stamp(h.decidedAt!)})'}'
+                    '${h.comment == null ? '' : ' - "${h.comment}"'}',
+                    style: h.approved ? null : TextStyle(color: e),
+                  ),
+                ),
+              ]),
+            ),
         ]),
       ),
       const SizedBox(height: 16),
@@ -187,37 +207,58 @@ class _PrDetailPageState extends ConsumerState<PrDetailPage> {
             ),
         ]),
       ),
-      if (me.role == Role.om && (p.status == 'DRAFT' || p.status == 'RETURNED_TO_OM')) ...[
+      // Stock Controller who raised it: submit / cancel
+      if (mine && (p.status == 'DRAFT' || p.isPending)) ...[
         const SizedBox(height: 16),
         Panel(
-          title: 'Operations Manager',
+          title: 'Stock Controller',
           child: Row(children: [
-            const Expanded(child: Text('Review the request, then submit it to OD1 and OD2 for approval.')),
-            Builder(builder: (c) => FilledButton(
-                style: ctaStyle(c),
-                onPressed: _busy
-                    ? null
-                    : () async {
-                  final v = await askFields(context, title: 'Submit for directorate approval', labels: const ['Comments (optional)']);
-                  if (v != null && mounted) {
-                    await _run(() => repo.submitDirectorate(p.id, me.name, v[0]), 'Submitted to OD1 and OD2.');
-                  }
-                },
-                child: const Text('Submit to directorate'))),
+            Expanded(
+              child: Text(p.status == 'DRAFT'
+                  ? 'Check the items and prices, then submit it. The Operations Manager signs first, then OD1 and OD2${p.needsRa ? ', then the RA' : ''}.'
+                  : 'Waiting for signatures. You can still cancel it.'),
+            ),
+            const SizedBox(width: 12),
+            Wrap(spacing: 12, runSpacing: 12, children: [
+              Builder(builder: (c) => OutlinedButton(
+                  style: dangerOutlined(c), onPressed: _busy ? null : () => _cancel(p), child: const Text('Cancel'))),
+              if (p.status == 'DRAFT')
+                Builder(builder: (c) => FilledButton(
+                    style: ctaStyle(c),
+                    onPressed: _busy
+                        ? null
+                        : () => _run(() => ref.read(repoProvider).submitPurchaseRequest(p.id),
+                            'Submitted. The Operations Manager signs next.'),
+                    child: const Text('Submit for approval'))),
+            ]),
           ]),
         ),
       ],
-      if (me.role == Role.od1 && p.status == 'PENDING_DIRECTORATE_APPROVAL' && p.od1By == null) ...[
+      // Signer whose step is open: sign & approve, or reject
+      if (canSign) ...[
         const SizedBox(height: 16),
-        decision('OD1 decision', (c) => repo.od1Approve(p.id, me.name, c), (c) => repo.od1Reject(p.id, me.name, c)),
-      ],
-      if (me.role == Role.od2 && p.status == 'PENDING_DIRECTORATE_APPROVAL' && p.od2By == null) ...[
+        Panel(
+          title: '${approvalStepTitle(myStep!)} decision',
+          child: Row(children: [
+            const Expanded(child: Text('Approving needs your signature. Rejecting needs a reason.')),
+            const SizedBox(width: 12),
+            Wrap(spacing: 12, runSpacing: 12, children: [
+              Builder(builder: (c) => OutlinedButton(
+                  style: dangerOutlined(c), onPressed: _busy ? null : () => _reject(p), child: const Text('Reject'))),
+              Builder(builder: (c) => FilledButton.icon(
+                  style: ctaStyle(c),
+                  onPressed: _busy ? null : () => _sign(p, myStep!),
+                  icon: const Icon(Icons.draw_rounded),
+                  label: const Text('Sign & approve'))),
+            ]),
+          ]),
+        ),
+      ] else if (p.isPending && myStep != null && p.approval.required.contains(myStep) && !iSigned && !mine) ...[
         const SizedBox(height: 16),
-        decision('OD2 decision', (c) => repo.od2Approve(p.id, me.name, c), (c) => repo.od2Reject(p.id, me.name, c)),
-      ],
-      if (me.role == Role.ra && p.status == 'PENDING_RA_APPROVAL') ...[
-        const SizedBox(height: 16),
-        decision('Responsible Authority decision', (c) => repo.raApprove(p.id, me.name, c), (c) => repo.raReject(p.id, me.name, c)),
+        Panel(
+          child: Text('Your signature (${approvalStepTitle(myStep)}) comes after '
+              '${p.approval.awaiting.map(approvalStepTitle).join(' and ')}.'),
+        ),
       ],
       if (canPo) ...[
         const SizedBox(height: 16),

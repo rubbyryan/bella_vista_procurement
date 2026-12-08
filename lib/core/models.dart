@@ -20,6 +20,9 @@ DateTime? _dt(dynamic v) {
   return null;
 }
 
+/// Position of one step in an approval chain or progress bar.
+enum BVStepState { done, current, todo, rejected }
+
 /// 12 -> "12", 12.5 -> "12.5"
 String qty(num v) => v == v.roundToDouble() ? v.toInt().toString() : v.toStringAsFixed(2);
 
@@ -198,6 +201,10 @@ String statusLabel(String s) {
     'PENDING_OM_APPROVAL': 'Pending OM',
     'PENDING_DIRECTORATE_APPROVAL': 'Pending OD1 / OD2',
     'PENDING_RA_APPROVAL': 'Pending RA',
+    'PENDING_OPERATIONS_MANAGER': 'Pending OM',
+    'PENDING_DIRECTORS': 'Pending OD1 / OD2',
+    'PENDING_RA': 'Pending RA',
+    'CONVERTED_TO_PURCHASE': 'Purchasing',
     'PENDING_STOCK_VERIFICATION': 'Pending verification',
     'READY_FOR_ISSUE': 'Ready for issue',
     'CONVERTED_TO_PO': 'Purchase order raised',
@@ -349,12 +356,20 @@ class StockIssue {
 }
 
 // ---------------------------------------------------------------------------
-// Purchase request: Stores > OM > OD1 + OD2 > (RA at USD 1,000 or more)
+// Purchase requisition (signed): Stock Controller raises > OM > OD1 + OD2 > RA above USD 1,000
 // ---------------------------------------------------------------------------
 class PrLine {
   PrLine(this.id, this.item, this.quantity, this.uom, this.unitPrice, this.total, this.remarks);
-  factory PrLine.fromJson(Map<String, dynamic> j) => PrLine(_i(j['id']), Item.fromJson(_m(j['item']) ?? {}),
-      _d(j['quantity']), _s(j['unitOfMeasure']), _d(j['estimatedUnitPrice']), _d(j['estimatedLineTotal']), _s(j['remarks']));
+  factory PrLine.fromJson(Map<String, dynamic> j) => PrLine(
+      _i(j['id']),
+      // The backend sends the item flat (itemId, itemCode, itemName); older builds nested it.
+      Item.fromJson(_m(j['item']) ??
+          {'id': j['itemId'], 'itemCode': j['itemCode'], 'name': j['itemName'], 'unitOfMeasure': j['unitOfMeasure']}),
+      _d(j['quantity']),
+      _s(j['unitOfMeasure']),
+      _d(j['estimatedUnitPrice']),
+      _d(j['estimatedLineTotal']),
+      _s(j['remarks']));
   final int id;
   final Item item;
   final double quantity;
@@ -362,6 +377,76 @@ class PrLine {
   final double unitPrice;
   final double total;
   final String remarks;
+}
+
+/// Approval steps in the order they are signed. OD1 and OD2 share a stage.
+const kApprovalStepOrder = ['OPERATIONS_MANAGER', 'OD1', 'OD2', 'RA'];
+
+String approvalStepLabel(String step) => switch (step) {
+      'OPERATIONS_MANAGER' => 'OM',
+      'OD1' => 'OD1',
+      'OD2' => 'OD2',
+      'RA' => 'RA',
+      _ => step,
+    };
+
+String approvalStepTitle(String step) => switch (step) {
+      'OPERATIONS_MANAGER' => 'Operations Manager',
+      'OD1' => 'OD1',
+      'OD2' => 'OD2',
+      'RA' => 'Responsible Authority',
+      _ => step,
+    };
+
+/// One signed decision (approval with signature, or rejection with a reason).
+class ApprovalEntry {
+  ApprovalEntry({
+    required this.step,
+    required this.decision,
+    required this.approverName,
+    required this.approverUsername,
+    required this.comment,
+    required this.decidedAt,
+    required this.signatureId,
+  });
+  factory ApprovalEntry.fromJson(Map<String, dynamic> j) {
+    final a = _m(j['approver']);
+    final sig = _m(j['signature']);
+    return ApprovalEntry(
+      step: _s(j['step']),
+      decision: _s(j['decision']),
+      approverName: _s(j['approverName']).isNotEmpty ? _s(j['approverName']) : _s(a?['fullName']),
+      approverUsername: _s(a?['username']),
+      comment: _sn(j['comment']),
+      decidedAt: _dt(j['decidedAt']),
+      signatureId: sig == null ? null : _i(sig['id']),
+    );
+  }
+  final String step;
+  final String decision; // APPROVED or REJECTED
+  final String approverName;
+  final String approverUsername;
+  final String? comment;
+  final DateTime? decidedAt;
+  final int? signatureId;
+  bool get approved => decision == 'APPROVED';
+}
+
+/// Where a purchase requisition stands in its approval chain.
+class ApprovalProgress {
+  ApprovalProgress(this.required, this.awaiting, this.history);
+  factory ApprovalProgress.fromJson(Map<String, dynamic>? j) => ApprovalProgress(
+        [for (final s in (j?['requiredSteps'] as List? ?? const [])) '$s'],
+        [for (final s in (j?['awaiting'] as List? ?? const [])) '$s'],
+        _l(j?['history'], ApprovalEntry.fromJson),
+      );
+  final List<String> required;
+  final List<String> awaiting;
+  final List<ApprovalEntry> history;
+
+  ApprovalEntry? decisionFor(String step) => history.where((h) => h.step == step).lastOrNull;
+  bool signedBy(String username) =>
+      username.isNotEmpty && history.any((h) => h.approverUsername.toLowerCase() == username.toLowerCase());
 }
 
 class PurchaseRequest {
@@ -372,61 +457,39 @@ class PurchaseRequest {
     required this.requisitionNumber,
     required this.date,
     required this.requestedBy,
+    required this.raisedByUsername,
     required this.department,
     required this.justification,
     required this.status,
     required this.total,
-    required this.omBy,
-    required this.omComments,
-    required this.omDate,
-    required this.od1By,
-    required this.od1Comments,
-    required this.od1Date,
-    required this.od1RejBy,
-    required this.od1RejComments,
-    required this.od2By,
-    required this.od2Comments,
-    required this.od2Date,
-    required this.od2RejBy,
-    required this.od2RejComments,
-    required this.raBy,
-    required this.raComments,
-    required this.raDate,
-    required this.raRejBy,
-    required this.raRejComments,
+    required this.submittedAt,
+    required this.approvedAt,
+    required this.rejectionReason,
+    required this.cancelledAt,
+    required this.cancellationReason,
+    required this.approval,
     required this.lines,
   });
   factory PurchaseRequest.fromJson(Map<String, dynamic> j) {
-    final r = _m(j['requisition']);
+    final r = _m(j['requisition']); // older builds nested the requisition
     return PurchaseRequest(
       id: _i(j['id']),
       number: _s(j['requestNumber']),
-      requisitionId: _i(r?['id']),
-      requisitionNumber: _s(r?['requisitionNumber']),
+      requisitionId: j['requisitionId'] != null ? _i(j['requisitionId']) : _i(r?['id']),
+      requisitionNumber: j['requisitionNumber'] != null ? _s(j['requisitionNumber']) : _s(r?['requisitionNumber']),
       date: _dt(j['requestDate']),
       requestedBy: _s(j['requestedBy']),
+      raisedByUsername: _s(j['raisedByUsername']),
       department: _s(j['requestingDepartment']),
       justification: _s(j['justification']),
       status: _s(j['status']),
       total: _d(j['estimatedTotal']),
-      omBy: _sn(j['operationsManager']),
-      omComments: _sn(j['omComments']),
-      omDate: _dt(j['omReviewDate']),
-      od1By: _sn(j['od1ApprovedBy']),
-      od1Comments: _sn(j['od1Comments']),
-      od1Date: _dt(j['od1ApprovalDate']),
-      od1RejBy: _sn(j['od1RejectedBy']),
-      od1RejComments: _sn(j['od1RejectionComments']),
-      od2By: _sn(j['od2ApprovedBy']),
-      od2Comments: _sn(j['od2Comments']),
-      od2Date: _dt(j['od2ApprovalDate']),
-      od2RejBy: _sn(j['od2RejectedBy']),
-      od2RejComments: _sn(j['od2RejectionComments']),
-      raBy: _sn(j['responsibleAuthority']),
-      raComments: _sn(j['raComments']),
-      raDate: _dt(j['raApprovalDate']),
-      raRejBy: _sn(j['raRejectedBy']),
-      raRejComments: _sn(j['raRejectionComments']),
+      submittedAt: _dt(j['submittedAt']),
+      approvedAt: _dt(j['approvedAt']),
+      rejectionReason: _sn(j['rejectionReason']),
+      cancelledAt: _dt(j['cancelledAt']),
+      cancellationReason: _sn(j['cancellationReason']),
+      approval: ApprovalProgress.fromJson(_m(j['approval'])),
       lines: _l(j['items'], PrLine.fromJson),
     );
   }
@@ -436,16 +499,38 @@ class PurchaseRequest {
   final String requisitionNumber;
   final DateTime? date;
   final String requestedBy;
+  final String raisedByUsername;
   final String department;
   final String justification;
   final String status;
   final double total;
-  final String? omBy, omComments, od1By, od1Comments, od1RejBy, od1RejComments;
-  final String? od2By, od2Comments, od2RejBy, od2RejComments, raBy, raComments, raRejBy, raRejComments;
-  final DateTime? omDate, od1Date, od2Date, raDate;
+  final DateTime? submittedAt;
+  final DateTime? approvedAt;
+  final String? rejectionReason;
+  final DateTime? cancelledAt;
+  final String? cancellationReason;
+  final ApprovalProgress approval;
   final List<PrLine> lines;
 
-  bool get needsRa => total >= 1000;
+  /// RA signs when the total is ABOVE USD 1,000 (exactly 1,000 does not need the RA).
+  bool get needsRa => approval.required.contains('RA') || total > 1000;
+  bool get isPending => const ['PENDING_OPERATIONS_MANAGER', 'PENDING_DIRECTORS', 'PENDING_RA'].contains(status);
+  bool get isClosed => status == 'REJECTED' || status == 'CANCELLED';
+
+  /// Steps to show: what the backend says is required, or the default chain.
+  List<String> get chain => approval.required.isNotEmpty
+      ? approval.required
+      : ['OPERATIONS_MANAGER', 'OD1', 'OD2', if (total > 1000) 'RA'];
+
+  /// done / current / rejected / to come for one approval step.
+  BVStepState stepState(String step) {
+    final d = approval.decisionFor(step);
+    if (d != null) return d.approved ? BVStepState.done : BVStepState.rejected;
+    if (isPending && approval.awaiting.contains(step)) return BVStepState.current;
+    if (status == 'APPROVED' || status == 'CONVERTED_TO_PO') return BVStepState.done;
+    return BVStepState.todo;
+  }
+
   String get summary {
     final n = lines.map((l) => l.item.name).toList();
     final shown = n.take(2).join(', ');

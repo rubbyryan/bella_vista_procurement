@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/models.dart';
+import '../../core/requisition_progress.dart';
 import '../../core/state.dart';
 import '../../core/widgets.dart';
 
@@ -22,7 +23,7 @@ class _RequisitionsPageState extends ConsumerState<RequisitionsPage> {
   bool _match(Requisition r, String f) => switch (f) {
         'Pending' => _pending.contains(r.status),
         'To issue' => _issue.contains(r.status),
-        'Done' => r.status == 'RESOLVED' || r.status == 'CONVERTED_TO_PURCHASE',
+        'Done' => r.status == 'RESOLVED',
         'Rejected' => r.status == 'REJECTED',
         _ => true,
       };
@@ -33,6 +34,10 @@ class _RequisitionsPageState extends ConsumerState<RequisitionsPage> {
     if (me == null) return const SizedBox();
     final filter = _filter ?? 'All';
     final data = ref.watch(requisitionsP);
+    // For the progress bar on each row (purchasing steps for items not in stock).
+    final prs = ref.watch(prsP).valueOrNull ?? <PurchaseRequest>[];
+    final pos = ref.watch(posP).valueOrNull ?? <PurchaseOrder>[];
+    final grvs = ref.watch(grvsP).valueOrNull ?? <Grv>[];
     final isRequester = me.role == Role.requester;
     final canCreate = isRequester; // only a Requester can raise a requisition
 
@@ -95,6 +100,7 @@ class _RequisitionsPageState extends ConsumerState<RequisitionsPage> {
                       date: list[i].date,
                       chip: StatePill(list[i].status),
                     ),
+                    RequisitionProgressBar(progressFor(list[i], prs: prs, pos: pos, grvs: grvs)),
                   ],
               ]),
             );

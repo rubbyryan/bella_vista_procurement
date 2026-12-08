@@ -21,12 +21,12 @@ class _PurchasesPageState extends ConsumerState<PurchasesPage> {
     if (ref.watch(sessionProvider) == null) return const SizedBox();
     return PageBody(
       title: 'Purchases',
-      subtitle: 'Purchase request: OM submits > OD1 + OD2 approve > RA at USD 1,000 or more. Then a purchase order.',
+      subtitle: 'Purchase requisition: raised by the Stock Controller, signed by the OM > OD1 + OD2 > RA above USD 1,000. Then a purchase order.',
       children: [
         SegmentedButton<String>(
           showSelectedIcon: false,
           segments: const [
-            ButtonSegment(value: 'requests', label: Text('Purchase requests')),
+            ButtonSegment(value: 'requests', label: Text('Purchase requisitions')),
             ButtonSegment(value: 'orders', label: Text('Purchase orders')),
           ],
           selected: {_tab},
@@ -42,7 +42,7 @@ class _PurchasesPageState extends ConsumerState<PurchasesPage> {
                 child: Column(children: [
                   const RowHeader(['Reference', 'Requisition', 'Items', 'Value', 'Date', 'Status']),
                   if (l.isEmpty)
-                    const Padding(padding: EdgeInsets.all(16), child: Text('No purchase requests yet. The Stores Controller raises one from a requisition with items not in stock.')),
+                    const Padding(padding: EdgeInsets.all(16), child: Text('No purchase requisitions yet. The Stock Controller raises one from an approved requisition with items not in stock.')),
                   for (var i = 0; i < l.length; i++) ...[
                     if (i > 0) const Divider(height: 1),
                     ListRow(
@@ -67,7 +67,7 @@ class _PurchasesPageState extends ConsumerState<PurchasesPage> {
               final l = [...list]..sort((a, b) => b.id.compareTo(a.id));
               return Panel(
                 child: Column(children: [
-                  const RowHeader(['Reference', 'Supplier', 'Purchase request', 'Total', 'Date', 'Status']),
+                  const RowHeader(['Reference', 'Supplier', 'Purchase requisition', 'Total', 'Date', 'Status']),
                   if (l.isEmpty) const Padding(padding: EdgeInsets.all(16), child: Text('No purchase orders yet.')),
                   for (var i = 0; i < l.length; i++) ...[
                     if (i > 0) const Divider(height: 1),

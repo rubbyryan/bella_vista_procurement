@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:ui' as ui;
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -301,8 +304,6 @@ class StatePill extends StatelessWidget {
   @override
   Widget build(BuildContext context) => StatusChip(statusLabel(status), statusKind(status));
 }
-
-enum BVStepState { done, current, todo, rejected }
 
 class StepInfo {
   const StepInfo(this.label, this.state);
@@ -659,6 +660,110 @@ class _SignaturePadState extends State<SignaturePad> {
           child: const Text('Clear'),
         ),
       ],
+    );
+  }
+}
+
+/// Renders signature-pad strokes to a white PNG and returns it as a data URL,
+/// which is what the backend expects: {"signature": {"image": "data:image/png;base64,..."}}.
+Future<String> signatureToPngDataUrl(List<List<Offset>> strokes, {double width = 600, double height = 200}) async {
+  final recorder = ui.PictureRecorder();
+  final canvas = Canvas(recorder, Rect.fromLTWH(0, 0, width, height));
+  canvas.drawRect(Rect.fromLTWH(0, 0, width, height), Paint()..color = Colors.white);
+  SignaturePainter(strokes).paint(canvas, Size(width, height));
+  final image = await recorder.endRecording().toImage(width.toInt(), height.toInt());
+  final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+  image.dispose();
+  if (bytes == null) throw ApiException('Could not read the signature. Please sign again.');
+  return 'data:image/png;base64,${base64Encode(bytes.buffer.asUint8List())}';
+}
+
+class SignResult {
+  const SignResult(this.signature, this.comment);
+  final String signature; // PNG data URL
+  final String comment;
+}
+
+/// Sign-and-approve dialog: signature pad (required) plus an optional comment.
+Future<SignResult?> showSignDialog(
+  BuildContext context, {
+  required String title,
+  required String message,
+  String confirm = 'Sign & approve',
+}) {
+  final comment = TextEditingController();
+  var strokes = <List<Offset>>[];
+  var busy = false;
+  return showDialog<SignResult>(
+    context: context,
+    barrierDismissible: false,
+    builder: (ctx) => StatefulBuilder(builder: (ctx, setS) {
+      final signed = strokes.fold<int>(0, (n, s) => n + s.length) >= 5;
+      return AlertDialog(
+        title: Text(title),
+        content: BVSurface(
+          child: SizedBox(
+            width: 460,
+            child: SingleChildScrollView(
+              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(message),
+                const SizedBox(height: 12),
+                SignaturePad(height: 150, onChanged: (v) => setS(() => strokes = v)),
+                TextField(
+                  controller: comment,
+                  minLines: 1,
+                  maxLines: 3,
+                  decoration: const InputDecoration(labelText: 'Comment (optional)'),
+                ),
+              ]),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: busy ? null : () => Navigator.pop(ctx), child: const Text('Cancel')),
+          FilledButton(
+            onPressed: (!signed || busy)
+                ? null
+                : () async {
+                    setS(() => busy = true);
+                    try {
+                      final png = await signatureToPngDataUrl(strokes);
+                      if (ctx.mounted) Navigator.pop(ctx, SignResult(png, comment.text.trim()));
+                    } catch (e) {
+                      setS(() => busy = false);
+                      if (ctx.mounted) snack(ctx, '$e');
+                    }
+                  },
+            child: Text(signed ? confirm : 'Sign above first'),
+          ),
+        ],
+      );
+    }),
+  );
+}
+
+/// A stored signature image (fetched with the login token).
+class StoredSignature extends ConsumerWidget {
+  const StoredSignature(this.id, {super.key, this.height = 56});
+  final int id;
+  final double height;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final img = ref.watch(signatureBytesP(id));
+    return Container(
+      height: height,
+      width: height * 3,
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: BVColors.divider),
+      ),
+      child: img.when(
+        data: (b) => Image.memory(b, fit: BoxFit.contain, semanticLabel: 'Signature'),
+        loading: () => const Center(child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))),
+        error: (_, __) => const Center(child: Icon(Icons.draw_outlined, size: 18, color: Color(0xFF8A8FB5))),
+      ),
     );
   }
 }
