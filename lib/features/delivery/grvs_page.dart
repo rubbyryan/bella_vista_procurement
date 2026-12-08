@@ -10,11 +10,44 @@ class GrvsPage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    if (ref.watch(sessionProvider) == null) return const SizedBox();
+    final me = ref.watch(sessionProvider);
+    if (me == null) return const SizedBox();
+    final canReceive = me.role == Role.stores || me.role == Role.security;
     return PageBody(
       title: 'Deliveries (GRV)',
       subtitle: 'Security / receiving officer records the delivery, the Stores Controller verifies, the Operations Manager approves. Approval adds the stock.',
       children: [
+        if (canReceive)
+          AsyncBody<List<PurchaseOrder>>(
+            value: ref.watch(posP),
+            onRetry: () => ref.invalidate(posP),
+            builder: (pos) {
+              final open = pos.where((o) => o.status == 'ISSUED' || o.status == 'PARTIALLY_RECEIVED').toList()
+                ..sort((a, b) => b.id.compareTo(a.id));
+              return Panel(
+                title: 'Awaiting delivery',
+                child: open.isEmpty
+                    ? const Padding(padding: EdgeInsets.all(8), child: Text('No issued purchase orders are waiting for delivery.'))
+                    : Column(children: [
+                        const Padding(
+                          padding: EdgeInsets.only(bottom: 8),
+                          child: Text('Open a purchase order and choose "Receive delivery" when the goods arrive.'),
+                        ),
+                        for (var i = 0; i < open.length; i++) ...[
+                          if (i > 0) const Divider(height: 1),
+                          ListRow(
+                            path: '/app/purchase-orders/${open[i].id}',
+                            ref: open[i].number,
+                            a: open[i].supplier,
+                            b: 'Deliver to ${open[i].deliveryLocation}',
+                            date: open[i].expected,
+                            chip: StatePill(open[i].status),
+                          ),
+                        ],
+                      ]),
+              );
+            },
+          ),
         AsyncBody<List<Grv>>(
           value: ref.watch(grvsP),
           onRetry: () => ref.invalidate(grvsP),

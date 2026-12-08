@@ -80,7 +80,7 @@ class _RequisitionDetailPageState extends ConsumerState<RequisitionDetailPage> {
           value: one,
           onRetry: () => ref.invalidate(requisitionByIdP(widget.id)),
           builder: (r) {
-            if (me.role == Role.requester && r.officer.trim().toLowerCase() != me.name.trim().toLowerCase()) {
+            if (me.role == Role.requester && !me.owns(r.officer)) {
               return const Panel(child: Text('You can only view your own requisitions.'));
             }
             return _body(me, r, issues,

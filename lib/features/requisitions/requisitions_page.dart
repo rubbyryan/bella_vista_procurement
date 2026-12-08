@@ -57,7 +57,7 @@ class _RequisitionsPageState extends ConsumerState<RequisitionsPage> {
           builder: (everything) {
             // A requester only ever sees their own requisitions.
             final all = isRequester
-                ? everything.where((r) => r.officer.trim().toLowerCase() == me.name.trim().toLowerCase()).toList()
+                ? everything.where((r) => me.owns(r.officer)).toList()
                 : everything;
             final q = _q.trim().toLowerCase();
             final list = all.where((r) => _match(r, filter)).where((r) =>

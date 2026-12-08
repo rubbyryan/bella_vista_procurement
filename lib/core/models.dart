@@ -227,7 +227,15 @@ class ReqLine {
   });
   factory ReqLine.fromJson(Map<String, dynamic> j) => ReqLine(
         id: _i(j['id']),
-        item: Item.fromJson(_m(j['item']) ?? {}),
+        // The backend sends the item flat (itemId, itemCode, itemName); newer
+        // builds also send a nested 'item'. Read either.
+        item: Item.fromJson(_m(j['item']) ??
+            {
+              'id': j['itemId'],
+              'itemCode': j['itemCode'],
+              'name': j['itemName'],
+              'unitOfMeasure': j['unitOfMeasure'],
+            }),
         description: _s(j['description']),
         quantity: _i(j['quantity']),
         uom: _s(j['unitOfMeasure']),
