@@ -3,7 +3,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/models.dart';
-import '../../core/requisition_progress.dart';
 import '../../core/state.dart';
 import '../../core/widgets.dart';
 
@@ -23,7 +22,7 @@ class _RequisitionsPageState extends ConsumerState<RequisitionsPage> {
   bool _match(Requisition r, String f) => switch (f) {
         'Pending' => _pending.contains(r.status),
         'To issue' => _issue.contains(r.status),
-        'Done' => r.status == 'RESOLVED',
+        'Done' => r.status == 'RESOLVED' || r.status == 'CONVERTED_TO_PURCHASE',
         'Rejected' => r.status == 'REJECTED',
         _ => true,
       };
@@ -34,10 +33,6 @@ class _RequisitionsPageState extends ConsumerState<RequisitionsPage> {
     if (me == null) return const SizedBox();
     final filter = _filter ?? 'All';
     final data = ref.watch(requisitionsP);
-    // For the progress bar on each row (purchasing steps for items not in stock).
-    final prs = ref.watch(prsP).valueOrNull ?? <PurchaseRequest>[];
-    final pos = ref.watch(posP).valueOrNull ?? <PurchaseOrder>[];
-    final grvs = ref.watch(grvsP).valueOrNull ?? <Grv>[];
     final isRequester = me.role == Role.requester;
     final canCreate = isRequester; // only a Requester can raise a requisition
 
@@ -62,7 +57,7 @@ class _RequisitionsPageState extends ConsumerState<RequisitionsPage> {
           builder: (everything) {
             // A requester only ever sees their own requisitions.
             final all = isRequester
-                ? everything.where((r) => me.owns(r.officer)).toList()
+                ? everything.where((r) => r.officer.trim().toLowerCase() == me.name.trim().toLowerCase()).toList()
                 : everything;
             final q = _q.trim().toLowerCase();
             final list = all.where((r) => _match(r, filter)).where((r) =>
@@ -100,7 +95,6 @@ class _RequisitionsPageState extends ConsumerState<RequisitionsPage> {
                       date: list[i].date,
                       chip: StatePill(list[i].status),
                     ),
-                    RequisitionProgressBar(progressFor(list[i], prs: prs, pos: pos, grvs: grvs)),
                   ],
               ]),
             );

@@ -1,11 +1,8 @@
-import 'dart:typed_data';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
 import 'models.dart';
-import 'user_store.dart' show roleLabel;
 
 // ---------------------------------------------------------------------------
 // Device settings: server address and who is using the app
@@ -48,18 +45,7 @@ class Session {
 
   /// Name shown in the UI. SUPER_ADMIN and SYSTEM_ADMIN use the same admin screens
   /// but are different roles, so the title tells them apart.
-  /// Shows the user's real backend role (e.g. "Driver", "Chef"), not the
-  /// screen set it is mapped to (several roles share the Requester screens).
-  String get roleTitle => roleCode.isEmpty ? role.label : roleLabel(roleCode);
-
-  /// True when [officer] (a requisition's requestingOfficer) is this user.
-  /// The backend records the login username (from the JWT), while older
-  /// records or other clients may hold the display name, so accept either.
-  bool owns(String officer) {
-    final o = officer.trim().toLowerCase();
-    if (o.isEmpty) return false;
-    return (username.trim().isNotEmpty && o == username.trim().toLowerCase()) || o == name.trim().toLowerCase();
-  }
+  String get roleTitle => roleCode == 'SUPER_ADMIN' ? 'Super Administrator' : role.label;
 }
 
 class SessionNotifier extends Notifier<Session?> {
@@ -238,23 +224,21 @@ class Repo {
         'purpose': purpose,
         'items': [
           for (final l in lines)
-            // Backend DTO: ItemRequisitionLineRequest {itemId, quantity, description}.
-            // No stock check: in-stock and out-of-stock items can both be requested.
-            {'itemId': l.itemId, 'quantity': l.qty, 'description': l.description}
+            {'item': {'id': l.itemId}, 'description': l.description, 'quantity': l.qty, 'unitOfMeasure': l.uom}
         ],
       });
   Future<void> storesReview(int id, String by, List<Map<String, dynamic>> lines) =>
-      api.put('/requisitions/$id/stores-review', query: {'stockController': by}, body: lines);
+      api.post('/requisitions/$id/stores-review', query: {'stockController': by}, body: lines);
   Future<void> submitRequisition(int id, String by) =>
-      api.put('/requisitions/$id/submit', query: {'stockController': by});
+      api.post('/requisitions/$id/submit', query: {'stockController': by});
   Future<void> headApprove(int id, String by, String comments) =>
-      api.put('/requisitions/$id/head-approve', query: {'headName': by, 'comments': comments});
+      api.post('/requisitions/$id/head/approve', query: {'headName': by, 'comments': comments});
   Future<void> headReject(int id, String by, String comments) =>
-      api.put('/requisitions/$id/head-reject', query: {'headName': by, 'comments': comments});
+      api.post('/requisitions/$id/head/reject', query: {'headName': by, 'comments': comments});
   Future<void> omApprove(int id, String by, String comments) =>
-      api.put('/requisitions/$id/operations-manager-approve', query: {'operationsManager': by, 'comments': comments});
+      api.post('/requisitions/$id/operations-manager/approve', query: {'operationsManager': by, 'comments': comments});
   Future<void> omReject(int id, String by, String comments) =>
-      api.put('/requisitions/$id/operations-manager-reject', query: {'operationsManager': by, 'comments': comments});
+      api.post('/requisitions/$id/operations-manager/reject', query: {'operationsManager': by, 'comments': comments});
 
   // stock issues
   Future<List<StockIssue>> issues() async => _list(await api.get('/stock-issues'), StockIssue.fromJson);
@@ -269,46 +253,40 @@ class Repo {
       api.post('/stock-issues/requisition/$requisitionId',
           query: {'issuedBy': issuedBy, 'receivedBy': receivedBy, 'remarks': remarks}, body: lines);
 
-  // purchase requisitions (signed approval chain)
+  // purchase requests
   Future<List<PurchaseRequest>> purchaseRequests() async =>
       _list(await api.get('/purchase-requests'), PurchaseRequest.fromJson);
   Future<PurchaseRequest> purchaseRequest(int id) async =>
       PurchaseRequest.fromJson(Map<String, dynamic>.from(await api.get('/purchase-requests/$id') as Map));
   Future<PurchaseRequest> purchaseRequestByNumber(String number) async => PurchaseRequest.fromJson(
       Map<String, dynamic>.from(await api.get('/purchase-requests/number/${Uri.encodeComponent(number.trim())}') as Map));
-  /// The latest purchase requisition raised for an item requisition.
   Future<PurchaseRequest> purchaseRequestForRequisition(int requisitionId) async => PurchaseRequest.fromJson(
       Map<String, dynamic>.from(await api.get('/purchase-requests/requisition/$requisitionId') as Map));
   Future<List<PurchaseRequest>> purchaseRequestsByStatus(String status) async =>
       _list(await api.get('/purchase-requests/status/$status'), PurchaseRequest.fromJson);
-  /// Purchase requisitions waiting for the signed-in user's signature (OM, OD1, OD2 or RA).
-  Future<List<PurchaseRequest>> purchaseRequestsAwaitingMe() async =>
-      _list(await api.get('/purchase-requests/awaiting-my-approval'), PurchaseRequest.fromJson);
-
-  /// Stock Controller only. The backend takes the raiser from the login token.
   Future<void> createPurchaseRequest({
     required int requisitionId,
+    required String by,
     required String justification,
     required List<Map<String, dynamic>> items,
   }) =>
-      api.post('/purchase-requests', body: {'requisitionId': requisitionId, 'justification': justification, 'items': items});
-  Future<void> updatePurchaseRequest(int id,
-          {required int requisitionId, required String justification, required List<Map<String, dynamic>> items}) =>
-      api.put('/purchase-requests/$id',
-          body: {'requisitionId': requisitionId, 'justification': justification, 'items': items});
-  Future<void> submitPurchaseRequest(int id) => api.post('/purchase-requests/$id/submit');
-  Future<void> cancelPurchaseRequest(int id, String reason) =>
-      api.post('/purchase-requests/$id/cancel', body: {'reason': reason});
-
-  /// Signs the open step that matches the signed-in user's role. [signature] is a PNG data URL.
-  Future<void> approvePurchaseRequest(int id, String signature, String comment) => api.post(
-      '/purchase-requests/$id/approve',
-      body: {'signature': {'image': signature}, if (comment.trim().isNotEmpty) 'comment': comment.trim()});
-  Future<void> rejectPurchaseRequest(int id, String reason) =>
-      api.post('/purchase-requests/$id/reject', body: {'reason': reason});
-
-  // signatures
-  Future<Uint8List> signatureImage(int id) => api.getBytes('/api/signatures/$id/image');
+      api.post('/purchase-requests',
+          body: {'requisitionId': requisitionId, 'requestedBy': by, 'justification': justification, 'items': items});
+  Future<void> submitDirectorate(int id, String om, String comments) => api.post(
+      '/purchase-requests/$id/submit-for-directorate-approval',
+      query: {'operationsManager': om, 'comments': comments});
+  Future<void> od1Approve(int id, String by, String c) =>
+      api.post('/purchase-requests/$id/od1/approve', query: {'approver': by, 'comments': c});
+  Future<void> od1Reject(int id, String by, String c) =>
+      api.post('/purchase-requests/$id/od1/reject', query: {'rejector': by, 'comments': c});
+  Future<void> od2Approve(int id, String by, String c) =>
+      api.post('/purchase-requests/$id/od2/approve', query: {'approver': by, 'comments': c});
+  Future<void> od2Reject(int id, String by, String c) =>
+      api.post('/purchase-requests/$id/od2/reject', query: {'rejector': by, 'comments': c});
+  Future<void> raApprove(int id, String by, String c) =>
+      api.post('/purchase-requests/$id/ra/approve', query: {'approver': by, 'comments': c});
+  Future<void> raReject(int id, String by, String c) =>
+      api.post('/purchase-requests/$id/ra/reject', query: {'rejector': by, 'comments': c});
 
   // purchase orders
   Future<List<PurchaseOrder>> purchaseOrders() async =>
@@ -392,17 +370,12 @@ final grvsByStatusP = FutureProvider.autoDispose.family<List<Grv>, String>(
         (ref, status) => ref.watch(repoProvider).grvsByStatus(status));
 final grvsForOrderP = FutureProvider.autoDispose.family<List<Grv>, int>(
         (ref, purchaseOrderId) => ref.watch(repoProvider).grvsForOrder(purchaseOrderId));
-/// Purchase requisitions waiting for my signature (empty for roles that do not sign).
-final prsAwaitingMeP = FutureProvider.autoDispose<List<PurchaseRequest>>(
-        (ref) => ref.watch(repoProvider).purchaseRequestsAwaitingMe());
-/// Signature images never change, so they are cached for the session.
-final signatureBytesP = FutureProvider.family<Uint8List, int>((ref, id) => ref.watch(repoProvider).signatureImage(id));
 
 /// Re-load everything after an action.
 void refreshAll(WidgetRef ref) {
   for (final p in [
     departmentsP, categoriesP, itemsP, locationsP, balancesP, movementsP,
-    requisitionsP, issuesP, prsP, posP, grvsP, prsAwaitingMeP,
+    requisitionsP, issuesP, prsP, posP, grvsP,
   ]) {
     ref.invalidate(p);
   }

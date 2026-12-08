@@ -250,10 +250,6 @@ class _NewRequisitionPageState extends ConsumerState<NewRequisitionPage> {
               Text('On hand: ${qty(have)} ${l.item!.uom}'),
               StatusChip(have <= 0 ? 'NONE' : (have < q ? 'LOW' : 'OK'),
                   have <= 0 ? StatusKind.danger : (have < q ? StatusKind.pending : StatusKind.success)),
-              // Information only: out-of-stock items can still be requested.
-              if (have < q)
-                Text('Stores will raise a purchase request for the shortfall.',
-                    style: Theme.of(c).textTheme.labelSmall),
             ],
             if (_kitchen && diners > 0 && q > 0) Text('Per diner: ${(q / diners).toStringAsFixed(3)}'),
             if (_lines.length > 1)

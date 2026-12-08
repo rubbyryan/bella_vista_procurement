@@ -50,9 +50,7 @@ const kBackendRoles = <BackendRole>[
   BackendRole('MATRON', 'Matron', Role.requester),
   BackendRole('HOUSE_PARENT', 'House Parent', Role.requester),
   BackendRole('DTL', 'DTL', Role.requester),
-  // Drivers record deliveries: same screens as the Security Officer
-  // (dashboard, Deliveries, Settings), no requisitions.
-  BackendRole('DRIVER', 'Driver', Role.security),
+  BackendRole('DRIVER', 'Driver', Role.requester),
 ];
 
 BackendRole? backendRole(String code) {
