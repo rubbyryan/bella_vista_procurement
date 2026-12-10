@@ -27,6 +27,42 @@ extension PurchaseRequestSteps on PurchaseRequest {
   List<StepInfo> get steps => [for (final s in chain) StepInfo(approvalStepLabel(s), stepState(s))];
 }
 
+extension PurchaseOrderSteps on PurchaseOrder {
+  List<StepInfo> get steps {
+    if (status == 'CANCELLED') {
+      return const [
+        StepInfo('Prepared', BVStepState.done),
+        StepInfo('Cancelled', BVStepState.rejected),
+        StepInfo('Delivered', BVStepState.todo),
+      ];
+    }
+    // Index of the step that is happening now.
+    final cur = switch (status) { 'DRAFT' => 1, 'FULLY_RECEIVED' => 3, _ => 2 };
+    BVStepState st(int i) => i < cur ? BVStepState.done : (i == cur ? BVStepState.current : BVStepState.todo);
+    return [StepInfo('Prepared', st(0)), StepInfo('Issued', st(1)), StepInfo('Delivered', st(2))];
+  }
+}
+
+extension GrvSteps on Grv {
+  List<StepInfo> get steps {
+    if (status == 'REJECTED') {
+      return const [
+        StepInfo('Received', BVStepState.done),
+        StepInfo('Verified', BVStepState.done),
+        StepInfo('OM', BVStepState.rejected),
+      ];
+    }
+    final cur = switch (status) {
+      'DRAFT' => 0,
+      'PENDING_STOCK_VERIFICATION' => 1,
+      'PENDING_OM_APPROVAL' => 2,
+      _ => 4, // approved: the stock was added
+    };
+    BVStepState st(int i) => i < cur ? BVStepState.done : (i == cur ? BVStepState.current : BVStepState.todo);
+    return [StepInfo('Received', st(0)), StepInfo('Verified', st(1)), StepInfo('OM approves', st(2)), StepInfo('In stock', st(3))];
+  }
+}
+
 class ProgressStage {
   const ProgressStage(this.label, this.state, [this.detail = '']);
   final String label;
@@ -43,11 +79,10 @@ class RequisitionProgress {
 
   int get total => stages.length;
   int get done => stages.where((s) => s.state == BVStepState.done).length;
-  double get fraction => total == 0 ? 0 : done / total;
   bool get rejected => stages.any((s) => s.state == BVStepState.rejected);
   bool get complete => total > 0 && done == total;
 
-  /// One sentence: what is happening now (or why it stopped).
+  /// One sentence for screen readers: what is happening now (or why it stopped).
   String get headline {
     final rej = stages.where((s) => s.state == BVStepState.rejected).firstOrNull;
     if (rej != null) return rej.detail;
@@ -242,20 +277,11 @@ RequisitionProgress requisitionProgress(Requisition r, {PurchaseRequest? pr, Pur
 // Widgets
 // ---------------------------------------------------------------------------
 
-Color _barColor(BuildContext c, RequisitionProgress p) {
-  final s = Theme.of(c).colorScheme;
-  if (p.rejected) return s.error;
-  if (p.complete) return s.tertiary;
-  return s.secondary;
-}
-
-/// Loads the purchasing data a requisition's progress depends on, then shows the
-/// full view, or one thin bar when [compact]. Used on the Requester's dashboard
-/// and list as well as on the detail page.
-class RequisitionProgressLoader extends ConsumerWidget {
-  const RequisitionProgressLoader(this.requisition, {super.key, this.compact = false});
+/// Progress circles of a requisition, including the purchase, order and delivery
+/// steps when something had to be bought. Used wherever a requisition is shown.
+class RequisitionSteps extends ConsumerWidget {
+  const RequisitionSteps(this.requisition, {super.key});
   final Requisition requisition;
-  final bool compact;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -267,22 +293,12 @@ class RequisitionProgressLoader extends ConsumerWidget {
     // must not hide the progress of an ordinary requisition.
     final ready = prs.hasValue && pos.hasValue && grvs.hasValue;
     if (!ready && requisition.hasShortage) {
-      if (prs.hasError || pos.hasError || grvs.hasError) {
-        return compact
-            ? const SizedBox.shrink()
-            : Row(children: [
-                const Expanded(child: Text('Could not load the purchasing progress.')),
-                TextButton(
-                  onPressed: () {
-                    ref.invalidate(prsP);
-                    ref.invalidate(posP);
-                    ref.invalidate(grvsP);
-                  },
-                  child: const Text('Try again'),
-                ),
-              ]);
-      }
-      return const Padding(padding: EdgeInsets.fromLTRB(4, 0, 4, 10), child: LinearProgressIndicator(minHeight: 6));
+      final failed = prs.hasError || pos.hasError || grvs.hasError;
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(4, 2, 4, 12),
+        child: Text(failed ? 'Could not load the progress. Use Refresh to try again.' : 'Loading progress...',
+            style: Theme.of(context).textTheme.labelSmall),
+      );
     }
 
     final progress = progressFor(
@@ -291,77 +307,7 @@ class RequisitionProgressLoader extends ConsumerWidget {
       pos: pos.valueOrNull ?? const [],
       grvs: grvs.valueOrNull ?? const [],
     );
-    return compact ? RequisitionProgressBar(progress) : RequisitionProgressView(progress);
-  }
-}
-
-/// Full progress: headline, progress bar with percentage, and every stage.
-class RequisitionProgressView extends StatelessWidget {
-  const RequisitionProgressView(this.progress, {super.key});
-  final RequisitionProgress progress;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = Theme.of(context).textTheme;
-    final pct = (progress.fraction * 100).round();
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text(progress.headline, style: t.bodyMedium?.copyWith(fontWeight: FontWeight.w600)),
-      const SizedBox(height: 10),
-      Row(children: [
-        Expanded(
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(6),
-            child: LinearProgressIndicator(
-              value: progress.fraction,
-              minHeight: 10,
-              color: _barColor(context, progress),
-              backgroundColor: Theme.of(context).colorScheme.surfaceContainerHighest,
-              semanticsLabel: 'Requisition progress',
-              semanticsValue: '$pct percent',
-            ),
-          ),
-        ),
-        const SizedBox(width: 12),
-        Text('$pct%', style: t.labelLarge),
-      ]),
-      const SizedBox(height: 4),
-      Text('${progress.done} of ${progress.total} steps done', style: t.labelSmall),
-      const SizedBox(height: 14),
-      ChainStepper(progress.steps),
-    ]);
-  }
-}
-
-/// Compact progress for list rows: a thin bar and one line saying what is happening.
-class RequisitionProgressBar extends StatelessWidget {
-  const RequisitionProgressBar(this.progress, {super.key});
-  final RequisitionProgress progress;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = Theme.of(context).textTheme;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(4, 0, 4, 10),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        ClipRRect(
-          borderRadius: BorderRadius.circular(4),
-          child: LinearProgressIndicator(
-            value: progress.fraction,
-            minHeight: 6,
-            color: _barColor(context, progress),
-            backgroundColor: Theme.of(context).colorScheme.surfaceContainerHighest,
-            semanticsLabel: 'Requisition progress',
-            semanticsValue: '${(progress.fraction * 100).round()} percent',
-          ),
-        ),
-        const SizedBox(height: 4),
-        Text(
-          '${progress.done}/${progress.total} | ${progress.headline}',
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: t.labelSmall?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
-        ),
-      ]),
-    );
+    // Screen readers get the sentence; everyone else sees the circles.
+    return Semantics(label: progress.headline, child: StepRow(progress.steps));
   }
 }

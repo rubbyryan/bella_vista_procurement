@@ -96,7 +96,7 @@ class _RequisitionsPageState extends ConsumerState<RequisitionsPage> {
                       date: list[i].date,
                       chip: StatePill(list[i].status),
                     ),
-                    RequisitionProgressLoader(list[i], compact: true),
+                    RequisitionSteps(list[i]),
                   ],
               ]),
             );

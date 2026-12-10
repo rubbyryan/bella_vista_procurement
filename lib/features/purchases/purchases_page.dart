@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api.dart';
 import '../../core/models.dart';
+import '../../core/requisition_progress.dart';
 import '../../core/state.dart';
 import '../../core/widgets.dart';
 import 'pr_form_dialog.dart';
@@ -92,6 +93,7 @@ class _PurchasesPageState extends ConsumerState<PurchasesPage> {
                       date: l[i].date,
                       chip: StatePill(l[i].status),
                     ),
+                    StepRow(l[i].steps),
                   ],
                 ]),
               );
@@ -118,6 +120,7 @@ class _PurchasesPageState extends ConsumerState<PurchasesPage> {
                       date: l[i].orderDate,
                       chip: StatePill(l[i].status),
                     ),
+                    StepRow(l[i].steps),
                   ],
                 ]),
               );

@@ -47,7 +47,7 @@ void main() {
   test('issued requisition is complete', () {
     final p = progressFor(_req('RESOLVED', recommended: 10));
     expect(p.complete, isTrue);
-    expect(p.fraction, 1);
+    expect(p.steps.every((s) => s.state == BVStepState.done), isTrue);
   });
 
   test('purchase signatures appear on the requester progress', () {

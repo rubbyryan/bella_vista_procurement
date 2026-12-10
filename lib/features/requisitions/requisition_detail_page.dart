@@ -107,7 +107,7 @@ class _RequisitionDetailPageState extends ConsumerState<RequisitionDetailPage> {
         ]),
       ),
       const SizedBox(height: 16),
-      Panel(title: 'Progress', child: RequisitionProgressLoader(r)),
+      Panel(title: 'Progress', child: RequisitionSteps(r)),
       if (r.headBy != null || r.omBy != null) ...[
         const SizedBox(height: 16),
         Panel(
@@ -170,7 +170,9 @@ class _RequisitionDetailPageState extends ConsumerState<RequisitionDetailPage> {
           title: 'Purchase request (items not in stock)',
           child: pr != null && !(pr.isClosed && me.role == Role.stores)
               ? Row(children: [
-            Expanded(child: Text('${pr.number} | ${money(pr.total)}')),
+            Expanded(
+                child: Text('${pr.number} | ${money(pr.total)}'
+                    '${pr.rejectionReason == null ? '' : '\nRejected: "${pr.rejectionReason}"'}')),
             StatePill(pr.status),
             // Requesters follow the progress above; the purchase pages are for staff.
             if (me.role != Role.requester)

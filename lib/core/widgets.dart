@@ -310,13 +310,58 @@ class StepInfo {
   final BVStepState state;
 }
 
-/// Approval position: green done, orange current, red rejected, grey to come.
-class ChainStepper extends StatelessWidget {
+/// Progress as circles: green done, orange current, red rejected, grey to come.
+/// When the steps do not fit, it opens scrolled to the current one.
+class ChainStepper extends StatefulWidget {
   const ChainStepper(this.steps, {super.key});
   final List<StepInfo> steps;
 
   @override
+  State<ChainStepper> createState() => _ChainStepperState();
+}
+
+class _ChainStepperState extends State<ChainStepper> {
+  static const _stepWidth = 84.0;
+  static const _lineWidth = 24.0;
+  final _scroll = ScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    _showCurrent();
+  }
+
+  @override
+  void didUpdateWidget(ChainStepper old) {
+    super.didUpdateWidget(old);
+    if (_position(old.steps) != _position(widget.steps)) _showCurrent();
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  /// The step that needs attention, or the last one when everything is done.
+  static int _position(List<StepInfo> steps) {
+    final i = steps.indexWhere((x) => x.state == BVStepState.rejected || x.state == BVStepState.current);
+    if (i >= 0) return i;
+    return steps.isNotEmpty && steps.last.state == BVStepState.done ? steps.length - 1 : 0;
+  }
+
+  void _showCurrent() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scroll.hasClients) return;
+      final p = _scroll.position;
+      final centre = _position(widget.steps) * (_stepWidth + _lineWidth) + _stepWidth / 2;
+      _scroll.jumpTo((centre - p.viewportDimension / 2).clamp(0.0, p.maxScrollExtent).toDouble());
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final steps = widget.steps;
     final s = Theme.of(context).colorScheme;
     Color ring(BVStepState st) => switch (st) {
           BVStepState.done => s.tertiary,
@@ -325,12 +370,13 @@ class ChainStepper extends StatelessWidget {
           BVStepState.todo => s.outlineVariant,
         };
     return SingleChildScrollView(
+      controller: _scroll,
       scrollDirection: Axis.horizontal,
       child: Row(
         children: [
           for (var i = 0; i < steps.length; i++) ...[
             SizedBox(
-              width: 84,
+              width: _stepWidth,
               child: Column(mainAxisSize: MainAxisSize.min, children: [
                 Container(
                   width: 28,
@@ -359,7 +405,7 @@ class ChainStepper extends StatelessWidget {
             ),
             if (i < steps.length - 1)
               Container(
-                width: 24,
+                width: _lineWidth,
                 height: 2,
                 margin: const EdgeInsets.only(bottom: 18),
                 color: steps[i].state == BVStepState.done ? s.tertiary : s.outlineVariant,
@@ -369,6 +415,18 @@ class ChainStepper extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The progress circles under a list row.
+class StepRow extends StatelessWidget {
+  const StepRow(this.steps, {super.key});
+  final List<StepInfo> steps;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(top: 2, bottom: 12),
+        child: Align(alignment: Alignment.centerLeft, child: ChainStepper(steps)),
+      );
 }
 
 /// A row in a list: reference, two text columns, amount, date, status chip.

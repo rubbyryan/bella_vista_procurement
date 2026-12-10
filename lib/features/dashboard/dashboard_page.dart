@@ -185,7 +185,7 @@ class DashboardPage extends ConsumerWidget {
                       b: myReqs[i].summary,
                       chip: StatePill(myReqs[i].status),
                     ),
-                    RequisitionProgressLoader(myReqs[i], compact: true),
+                    RequisitionSteps(myReqs[i]),
                   ],
                   if (myReqs.length > 5)
                     Align(

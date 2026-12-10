@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/models.dart';
+import '../../core/requisition_progress.dart';
 import '../../core/state.dart';
 import '../../core/widgets.dart';
 
@@ -22,24 +23,6 @@ class _GrvDetailPageState extends ConsumerState<GrvDetailPage> {
     setState(() => _busy = true);
     await act(context, ref, f, ok);
     if (mounted) setState(() => _busy = false);
-  }
-
-  List<StepInfo> _steps(Grv g) {
-    if (g.status == 'REJECTED') {
-      return const [
-        StepInfo('Received', BVStepState.done),
-        StepInfo('Verified', BVStepState.done),
-        StepInfo('OM', BVStepState.rejected),
-      ];
-    }
-    final cur = switch (g.status) {
-      'DRAFT' => 0,
-      'PENDING_STOCK_VERIFICATION' => 1,
-      'PENDING_OM_APPROVAL' => 2,
-      _ => 3,
-    };
-    BVStepState st(int i) => i < cur ? BVStepState.done : (i == cur ? BVStepState.current : BVStepState.todo);
-    return [StepInfo('Received', st(0)), StepInfo('Verified', st(1)), StepInfo('OM approves', st(2)), StepInfo('In stock', st(3))];
   }
 
   @override
@@ -95,7 +78,7 @@ class _GrvDetailPageState extends ConsumerState<GrvDetailPage> {
                 ]),
               ),
               const SizedBox(height: 16),
-              Panel(title: 'Progress', child: ChainStepper(_steps(g))),
+              Panel(title: 'Progress', child: ChainStepper(g.steps)),
               const SizedBox(height: 16),
               Panel(
                 title: g.stockAdded ? 'Items added to stock' : 'Items',

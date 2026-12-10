@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/models.dart';
+import '../../core/requisition_progress.dart';
 import '../../core/state.dart';
 import '../../core/widgets.dart';
 
@@ -117,6 +118,8 @@ class _PoDetailPageState extends ConsumerState<PoDetailPage> {
                   TextButton(onPressed: () => context.go('/app/purchase-requests/${o.prId}'), child: Text('Open ${o.prNumber}')),
                 ]),
               ),
+              const SizedBox(height: 16),
+              Panel(title: 'Progress', child: ChainStepper(o.steps)),
               const SizedBox(height: 16),
               Panel(
                 title: 'Order lines',
