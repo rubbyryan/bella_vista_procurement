@@ -3,10 +3,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/models.dart';
+import '../../core/requisition_progress.dart';
 import '../../core/state.dart';
 import '../../core/theme/bv_theme.dart';
 import '../../core/widgets.dart';
 import '../issuing/issue_stock_dialog.dart';
+import '../purchases/pr_form_dialog.dart';
 
 /// Item requisition. Backend flow (ItemRequisitionService):
 /// NEW > STORES_REVIEW > PENDING_HEAD_APPROVAL > PENDING_OM_APPROVAL > READY_FOR_ISSUE > RESOLVED.
@@ -34,26 +36,6 @@ class _RequisitionDetailPageState extends ConsumerState<RequisitionDetailPage> {
     if (!mounted) return;
     setState(() => _busy = false);
     if (done) _comment.clear();
-  }
-
-  List<StepInfo> _steps(Requisition r) {
-    final s = r.status;
-    BVStepState st(int idx, int cur) => idx < cur ? BVStepState.done : (idx == cur ? BVStepState.current : BVStepState.todo);
-    if (s == 'REJECTED') {
-      final at = r.omBy != null ? 2 : 1;
-      return [
-        for (var i = 0; i < 4; i++)
-          StepInfo(['Stores', 'Head', 'OM', 'Issue'][i], i < at ? BVStepState.done : (i == at ? BVStepState.rejected : BVStepState.todo)),
-      ];
-    }
-    final cur = switch (s) {
-      'NEW' || 'STORES_REVIEW' => 0,
-      'PENDING_HEAD_APPROVAL' => 1,
-      'PENDING_OM_APPROVAL' => 2,
-      'READY_FOR_ISSUE' || 'PARTIALLY_ISSUED' => 3,
-      _ => 4,
-    };
-    return [for (var i = 0; i < 4; i++) StepInfo(['Stores', 'Head', 'OM', 'Issue'][i], st(i, cur))];
   }
 
   @override
@@ -84,7 +66,7 @@ class _RequisitionDetailPageState extends ConsumerState<RequisitionDetailPage> {
               return const Panel(child: Text('You can only view your own requisitions.'));
             }
             return _body(me, r, issues,
-                prs.where((p) => p.requisitionId == r.id).firstOrNull, onHandByItem(bal));
+                latestPrFor(r.id, prs), onHandByItem(bal));
           },
         ),
       ],
@@ -101,8 +83,10 @@ class _RequisitionDetailPageState extends ConsumerState<RequisitionDetailPage> {
     double remaining(ReqLine l) => remainingToIssue(l, issuedByLine[l.id] ?? 0);
 
     final reviewing = r.status == 'NEW' || r.status == 'STORES_REVIEW';
-    final canIssue = (r.status == 'READY_FOR_ISSUE' || r.status == 'PARTIALLY_ISSUED') &&
-        r.lines.any((l) => remaining(l) > 0);
+    final approved = r.status == 'READY_FOR_ISSUE' || r.status == 'PARTIALLY_ISSUED';
+    final owed = r.lines.where((l) => remaining(l) > 0).toList();
+    final canIssue = approved && owed.any((l) => (onHand[l.item.id] ?? 0) > 0);
+    final waitingForStock = approved && owed.isNotEmpty && !canIssue;
 
     return Column(children: [
       Panel(
@@ -123,7 +107,7 @@ class _RequisitionDetailPageState extends ConsumerState<RequisitionDetailPage> {
         ]),
       ),
       const SizedBox(height: 16),
-      Panel(title: 'Progress', child: ChainStepper(_steps(r))),
+      Panel(title: 'Progress', child: RequisitionProgressLoader(r)),
       if (r.headBy != null || r.omBy != null) ...[
         const SizedBox(height: 16),
         Panel(
@@ -170,7 +154,7 @@ class _RequisitionDetailPageState extends ConsumerState<RequisitionDetailPage> {
         Panel(
           title: 'Issue from stock',
           child: Row(children: [
-            Expanded(child: Text(_issueNote(r, canIssue))),
+            Expanded(child: Text(_issueNote(r, canIssue, waitingForStock))),
             // The button only works once the Headmaster and the Operations Manager have approved.
             Builder(builder: (c) => FilledButton.icon(
                 style: ctaStyle(c),
@@ -184,15 +168,20 @@ class _RequisitionDetailPageState extends ConsumerState<RequisitionDetailPage> {
         const SizedBox(height: 16),
         Panel(
           title: 'Purchase request (items not in stock)',
-          child: pr != null
+          child: pr != null && !(pr.isClosed && me.role == Role.stores)
               ? Row(children: [
             Expanded(child: Text('${pr.number} | ${money(pr.total)}')),
             StatePill(pr.status),
-            TextButton(onPressed: () => context.go('/app/purchase-requests/${pr.id}'), child: const Text('Open')),
+            // Requesters follow the progress above; the purchase pages are for staff.
+            if (me.role != Role.requester)
+              TextButton(onPressed: () => context.go('/app/purchase-requests/${pr.id}'), child: const Text('Open')),
           ])
               : Row(children: [
-            const Expanded(child: Text('Some items are not in stock. The Stores Controller raises a purchase request that references this requisition.')),
-            if (me.role == Role.stores)
+            Expanded(
+                child: Text(pr != null
+                    ? '${pr.number} was ${pr.status == 'REJECTED' ? 'rejected${pr.rejectionReason == null ? '' : ': "${pr.rejectionReason}"'}' : 'cancelled'}. You can raise a new purchase request.'
+                    : 'Some items are not in stock. The Stock Controller raises a purchase request that references this requisition.')),
+            if (me.role == Role.stores && r.status != 'REJECTED')
               Builder(builder: (c) => FilledButton(
                   style: ctaStyle(c), onPressed: _busy ? null : () => _raisePr(me, r), child: const Text('Raise purchase request'))),
           ]),
@@ -276,7 +265,10 @@ class _RequisitionDetailPageState extends ConsumerState<RequisitionDetailPage> {
   }
 
   /// Why the issue button is on or off.
-  String _issueNote(Requisition r, bool canIssue) {
+  String _issueNote(Requisition r, bool canIssue, bool waitingForStock) {
+    if (waitingForStock) {
+      return 'Approved, but none of the items still owed are in stock. They can be issued once the delivery has been added to stock.';
+    }
     if (canIssue) {
       return 'Approved by the Headmaster and the Operations Manager. Issue the items and record who received them (issue note).';
     }
@@ -313,15 +305,17 @@ class _RequisitionDetailPageState extends ConsumerState<RequisitionDetailPage> {
       final s = l.shortage ?? 0;
       if (s > 0) short[l.item.id] = (l.item, (short[l.item.id]?.$2 ?? 0) + s);
     }
-    final res = await showDialog<_PrResult>(
-      context: context,
-      builder: (_) => _PrDialog(short: short.values.toList(), purpose: r.purpose),
-    );
+    // Last prices are only a convenience here, so carry on without them.
+    var recs = <Recommendation>[];
+    try {
+      recs = await ref.read(recommendationsP.future);
+    } catch (_) {}
+    if (!mounted) return;
+    final res = await showPrFormDialog(context,
+        requisition: r, shortages: short.values.toList(), recommendations: recs);
     if (res == null || !mounted) return;
-    await _run(
-            () => ref.read(repoProvider).createPurchaseRequest(
-            requisitionId: r.id, by: me.name, justification: res.justification, items: res.items),
-        'Purchase request raised. The Operations Manager now submits it for directorate approval.');
+    await _run(() => raisePurchaseRequest(ref, res),
+        res.submit ? 'Purchase request submitted to the Operations Manager.' : 'Purchase request saved as a draft.');
   }
 }
 
@@ -349,7 +343,7 @@ class _ReviewPanelState extends ConsumerState<_ReviewPanel> {
     for (final l in widget.r.lines) {
       final have = (widget.onHand[l.item.id] ?? 0).floor();
       final a = l.available ?? have;
-      final rec = l.recommended ?? (a < l.quantity ? a : l.quantity);
+      final rec = l.recommended ?? l.quantity; // in stock or not: the rest is purchased
       _avail[l.id] = TextEditingController(text: '$a');
       _rec[l.id] = TextEditingController(text: '$rec');
       _note[l.id] = TextEditingController(text: l.remarks);
@@ -364,12 +358,17 @@ class _ReviewPanelState extends ConsumerState<_ReviewPanel> {
     super.dispose();
   }
 
+  /// Recommended but not on the shelf (the server calculates the same).
+  int _toBuy(ReqLine l) {
+    final short = (int.tryParse(_rec[l.id]!.text) ?? 0) - (int.tryParse(_avail[l.id]!.text) ?? 0);
+    return short > 0 ? short : 0;
+  }
+
   String? _validate() {
     for (final l in widget.r.lines) {
       final a = int.tryParse(_avail[l.id]!.text);
       final c = int.tryParse(_rec[l.id]!.text);
       if (a == null || c == null || a < 0 || c < 0) return 'Enter available and recommended quantities for every item.';
-      if (c > a) return 'Recommended quantity cannot exceed available stock (${l.item.name}).';
       if (c > l.quantity) return 'Recommended quantity cannot exceed the requested quantity (${l.item.name}).';
     }
     return null;
@@ -404,7 +403,7 @@ class _ReviewPanelState extends ConsumerState<_ReviewPanel> {
     return Panel(
       title: 'Stores review',
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        const Text('Check each item against stock. Quantity recommended for issue is what the approvers will see; any shortage becomes a purchase request.'),
+        const Text('Check each item against stock. Recommend what the requester should receive, even if it is not in stock: anything above the available quantity is the shortage to purchase.'),
         const SizedBox(height: 12),
         for (final l in widget.r.lines)
           Container(
@@ -422,6 +421,7 @@ class _ReviewPanelState extends ConsumerState<_ReviewPanel> {
                   child: TextField(
                     controller: _avail[l.id],
                     keyboardType: TextInputType.number,
+                    onChanged: (_) => setState(() {}),
                     decoration: const InputDecoration(labelText: 'Available'),
                   ),
                 ),
@@ -430,6 +430,7 @@ class _ReviewPanelState extends ConsumerState<_ReviewPanel> {
                   child: TextField(
                     controller: _rec[l.id],
                     keyboardType: TextInputType.number,
+                    onChanged: (_) => setState(() {}),
                     decoration: const InputDecoration(labelText: 'Recommended'),
                   ),
                 ),
@@ -438,6 +439,12 @@ class _ReviewPanelState extends ConsumerState<_ReviewPanel> {
                   child: TextField(controller: _note[l.id], decoration: const InputDecoration(labelText: 'Stores remarks')),
                 ),
               ]),
+              if (_toBuy(l) > 0)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text('Shortage to purchase: ${_toBuy(l)} ${l.uom}',
+                      style: TextStyle(color: Theme.of(context).colorScheme.error)),
+                ),
             ]),
           ),
         Wrap(spacing: 12, runSpacing: 12, alignment: WrapAlignment.end, children: [
@@ -449,84 +456,6 @@ class _ReviewPanelState extends ConsumerState<_ReviewPanel> {
           ),
         ]),
       ]),
-    );
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Purchase request dialog (shortage lines only)
-// ---------------------------------------------------------------------------
-class _PrResult {
-  _PrResult(this.justification, this.items);
-  final String justification;
-  final List<Map<String, dynamic>> items;
-}
-
-class _PrDialog extends StatefulWidget {
-  const _PrDialog({required this.short, required this.purpose});
-  final List<(Item, int)> short;
-  final String purpose;
-  @override
-  State<_PrDialog> createState() => _PrDialogState();
-}
-
-class _PrDialogState extends State<_PrDialog> {
-  late final _just = TextEditingController(text: 'Items not in stock. ${widget.purpose}');
-  late final Map<int, TextEditingController> _price = {for (final e in widget.short) e.$1.id: TextEditingController()};
-
-  @override
-  void dispose() {
-    _just.dispose();
-    for (final c in _price.values) {
-      c.dispose();
-    }
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final ok = _price.values.every((c) => double.tryParse(c.text) != null);
-    var total = 0.0;
-    for (final e in widget.short) {
-      total += e.$2 * (double.tryParse(_price[e.$1.id]!.text) ?? 0);
-    }
-    return AlertDialog(
-      title: const Text('Raise purchase request'),
-      content: SizedBox(
-        width: 460,
-        child: SingleChildScrollView(
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            for (final e in widget.short) ...[
-              Text('${e.$1.label}: buy ${e.$2} ${e.$1.uom}', style: const TextStyle(fontWeight: FontWeight.w600)),
-              const SizedBox(height: 6),
-              TextField(
-                controller: _price[e.$1.id],
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                onChanged: (_) => setState(() {}),
-                decoration: const InputDecoration(labelText: 'Estimated unit price (USD) *'),
-              ),
-              const SizedBox(height: 12),
-            ],
-            TextField(controller: _just, minLines: 2, maxLines: 4, decoration: const InputDecoration(labelText: 'Justification')),
-            const SizedBox(height: 8),
-            Text('Estimated total ${money(total)}${total >= 1000 ? ' (RA approval needed at USD 1,000 or more)' : ''}'),
-          ]),
-        ),
-      ),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-        FilledButton(
-          onPressed: !ok
-              ? null
-              : () => Navigator.pop(
-              context,
-              _PrResult(_just.text.trim(), [
-                for (final e in widget.short)
-                  {'itemId': e.$1.id, 'quantity': e.$2, 'estimatedUnitPrice': double.parse(_price[e.$1.id]!.text)}
-              ])),
-          child: const Text('Raise request'),
-        ),
-      ],
     );
   }
 }

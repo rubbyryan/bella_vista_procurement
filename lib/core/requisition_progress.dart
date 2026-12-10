@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'models.dart';
+import 'state.dart';
 import 'widgets.dart';
 
 // ---------------------------------------------------------------------------
@@ -9,9 +11,21 @@ import 'widgets.dart';
 //
 //   Raised > Stores check > Head > OM
 //     > (only when something must be bought)
-//       Purchase requisition > OM > OD1 > OD2 > (RA above USD 1,000) > Purchase order > Delivered
+//       Purchase request > OM > OD1 > OD2 > (RA above USD 1,000) > Purchase order > Delivered
 //   > Issued
 // ---------------------------------------------------------------------------
+
+extension PurchaseRequestSteps on PurchaseRequest {
+  /// Position of one signature in the approval chain.
+  BVStepState stepState(String step) {
+    if (isApproved) return BVStepState.done;
+    final d = approval.decisionFor(step);
+    if (d != null) return d.approved ? BVStepState.done : BVStepState.rejected;
+    return approval.awaiting.contains(step) ? BVStepState.current : BVStepState.todo;
+  }
+
+  List<StepInfo> get steps => [for (final s in chain) StepInfo(approvalStepLabel(s), stepState(s))];
+}
 
 class ProgressStage {
   const ProgressStage(this.label, this.state, [this.detail = '']);
@@ -23,8 +37,9 @@ class ProgressStage {
 }
 
 class RequisitionProgress {
-  RequisitionProgress(this.stages);
+  RequisitionProgress(this.stages, {this.completeText = 'Complete: everything has been issued.'});
   final List<ProgressStage> stages;
+  final String completeText;
 
   int get total => stages.length;
   int get done => stages.where((s) => s.state == BVStepState.done).length;
@@ -37,11 +52,11 @@ class RequisitionProgress {
     final rej = stages.where((s) => s.state == BVStepState.rejected).firstOrNull;
     if (rej != null) return rej.detail;
     final current = stages.where((s) => s.state == BVStepState.current).toList();
-    if (current.isEmpty) return complete ? 'Complete: everything has been issued.' : 'Not started yet.';
+    if (current.isEmpty) return complete ? completeText : 'Not started yet.';
     // OD1 and OD2 sign at the same time: say so in one sentence.
     final ods = current.where((s) => s.label == 'OD1' || s.label == 'OD2').toList();
     if (ods.length == 2 && current.first.label.startsWith('OD')) {
-      return 'Waiting for OD1 and OD2 to sign the purchase requisition.';
+      return 'Waiting for OD1 and OD2 to sign the purchase request.';
     }
     return current.first.detail;
   }
@@ -49,7 +64,7 @@ class RequisitionProgress {
   List<StepInfo> get steps => [for (final s in stages) StepInfo(s.label, s.state)];
 }
 
-/// Latest purchase requisition, purchase order and delivery for [r], then its progress.
+/// Latest purchase request, purchase order and delivery for [r], then its progress.
 RequisitionProgress progressFor(
   Requisition r, {
   List<PurchaseRequest> prs = const [],
@@ -68,7 +83,7 @@ RequisitionProgress progressFor(
   return requisitionProgress(r, pr: pr, po: po, grv: grv);
 }
 
-/// The most recent purchase requisition raised for a requisition (a new one may follow a rejection).
+/// The most recent purchase request raised for a requisition (a new one may follow a rejection).
 PurchaseRequest? latestPrFor(int requisitionId, List<PurchaseRequest> prs) =>
     (prs.where((p) => p.requisitionId == requisitionId).toList()..sort((a, b) => b.id.compareTo(a.id))).firstOrNull;
 
@@ -107,28 +122,36 @@ RequisitionProgress requisitionProgress(Requisition r, {PurchaseRequest? pr, Pur
   }
   final approved = !rejectedReq && cur >= 3;
 
+  // Was any of it on the shelf when Stores checked?
+  final hasStockToIssue = r.lines.any((l) => (l.recommended ?? 0) > 0 && (l.available ?? 0) > 0);
+
+  // Under the old review rule a requisition was closed before its purchased items arrived.
+  final closedEarly = s == 'RESOLVED' && r.lines.any((l) => l.cappedAtStock);
+
   // ---- Purchasing (only when Stores found a shortage) ----------------------
-  final needsPurchase = !rejectedReq && (r.hasShortage || pr != null);
+  // Once everything is issued an unfinished purchase no longer holds the requester up.
+  final issuedWithoutPurchase = s == 'RESOLVED' && !closedEarly && po?.status != 'FULLY_RECEIVED';
+  final needsPurchase = !rejectedReq && !issuedWithoutPurchase && (r.hasShortage || pr != null);
   var purchaseDone = !needsPurchase;
   if (needsPurchase) {
-    // Purchase requisition raised and submitted by the Stock Controller
+    // Purchase request raised and submitted by the Stock Controller
     final BVStepState prState;
     String prDetail;
-    if (!approved) {
+    if (!approved && pr == null) {
       prState = BVStepState.todo;
       prDetail = '';
     } else if (pr == null) {
       prState = BVStepState.current;
-      prDetail = 'Some items are not in stock. Waiting for the Stock Controller to raise a purchase requisition.';
+      prDetail = 'Some items are not in stock. Waiting for the Stock Controller to raise a purchase request.';
     } else if (pr.status == 'DRAFT') {
       prState = BVStepState.current;
-      prDetail = 'The Stock Controller is preparing purchase requisition ${pr.number}.';
+      prDetail = 'The Stock Controller is preparing purchase request ${pr.number}.';
     } else if (pr.status == 'CANCELLED') {
       prState = BVStepState.current;
-      prDetail = 'Purchase requisition ${pr.number} was cancelled. The Stock Controller will raise a new one.';
+      prDetail = 'Purchase request ${pr.number} was cancelled. The Stock Controller will raise a new one.';
     } else {
       prState = BVStepState.done;
-      prDetail = 'Purchase requisition ${pr.number} submitted.';
+      prDetail = 'Purchase request ${pr.number} submitted.';
     }
     stages.add(ProgressStage('Purchase req.', prState, prDetail));
 
@@ -139,10 +162,10 @@ RequisitionProgress requisitionProgress(Requisition r, {PurchaseRequest? pr, Pur
       final st = (submitted && pr != null) ? pr.stepState(step) : BVStepState.todo;
       final d = pr?.approval.decisionFor(step);
       final detail = st == BVStepState.rejected
-          ? 'Purchase requisition rejected by ${approvalStepTitle(step)}'
+          ? 'Purchase request rejected by ${approvalStepTitle(step)}'
               '${d?.comment == null && pr?.rejectionReason == null ? '.' : ': "${d?.comment ?? pr?.rejectionReason}"'}'
               ' The Stock Controller can raise a new one.'
-          : 'Waiting for ${approvalStepTitle(step)} to sign purchase requisition ${pr?.number ?? ''}.';
+          : 'Waiting for ${approvalStepTitle(step)} to sign purchase request ${pr?.number ?? ''}.';
       stages.add(ProgressStage(approvalStepLabel(step), st, detail));
     }
     final prApproved = pr != null && (pr.status == 'APPROVED' || pr.status == 'CONVERTED_TO_PO');
@@ -191,7 +214,10 @@ RequisitionProgress requisitionProgress(Requisition r, {PurchaseRequest? pr, Pur
   var issueDetail = '';
   if (s == 'RESOLVED') {
     issueState = BVStepState.done;
-    issueDetail = 'Everything has been issued.';
+    issueDetail = closedEarly ? 'The items in stock have been issued.' : 'Everything has been issued.';
+  } else if (needsPurchase && !hasStockToIssue && !purchaseDone) {
+    // Nothing was in stock: there is nothing to collect until the delivery arrives.
+    issueState = BVStepState.todo;
   } else if (approved && (s == 'READY_FOR_ISSUE' || s == 'PARTIALLY_ISSUED')) {
     issueState = BVStepState.current;
     issueDetail = s == 'PARTIALLY_ISSUED'
@@ -204,7 +230,12 @@ RequisitionProgress requisitionProgress(Requisition r, {PurchaseRequest? pr, Pur
   }
   stages.add(ProgressStage('Issued', issueState, issueDetail));
 
-  return RequisitionProgress(stages);
+  return RequisitionProgress(
+    stages,
+    completeText: closedEarly
+        ? 'Items in stock were issued and the purchased items have been delivered to Stores.'
+        : 'Complete: everything has been issued.',
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -216,6 +247,52 @@ Color _barColor(BuildContext c, RequisitionProgress p) {
   if (p.rejected) return s.error;
   if (p.complete) return s.tertiary;
   return s.secondary;
+}
+
+/// Loads the purchasing data a requisition's progress depends on, then shows the
+/// full view, or one thin bar when [compact]. Used on the Requester's dashboard
+/// and list as well as on the detail page.
+class RequisitionProgressLoader extends ConsumerWidget {
+  const RequisitionProgressLoader(this.requisition, {super.key, this.compact = false});
+  final Requisition requisition;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final prs = ref.watch(prsP);
+    final pos = ref.watch(posP);
+    final grvs = ref.watch(grvsP);
+
+    // Purchasing only matters when Stores found a shortage, so a failure there
+    // must not hide the progress of an ordinary requisition.
+    final ready = prs.hasValue && pos.hasValue && grvs.hasValue;
+    if (!ready && requisition.hasShortage) {
+      if (prs.hasError || pos.hasError || grvs.hasError) {
+        return compact
+            ? const SizedBox.shrink()
+            : Row(children: [
+                const Expanded(child: Text('Could not load the purchasing progress.')),
+                TextButton(
+                  onPressed: () {
+                    ref.invalidate(prsP);
+                    ref.invalidate(posP);
+                    ref.invalidate(grvsP);
+                  },
+                  child: const Text('Try again'),
+                ),
+              ]);
+      }
+      return const Padding(padding: EdgeInsets.fromLTRB(4, 0, 4, 10), child: LinearProgressIndicator(minHeight: 6));
+    }
+
+    final progress = progressFor(
+      requisition,
+      prs: prs.valueOrNull ?? const [],
+      pos: pos.valueOrNull ?? const [],
+      grvs: grvs.valueOrNull ?? const [],
+    );
+    return compact ? RequisitionProgressBar(progress) : RequisitionProgressView(progress);
+  }
 }
 
 /// Full progress: headline, progress bar with percentage, and every stage.

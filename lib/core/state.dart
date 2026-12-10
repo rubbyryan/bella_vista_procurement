@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -278,29 +280,27 @@ class Repo {
       Map<String, dynamic>.from(await api.get('/purchase-requests/requisition/$requisitionId') as Map));
   Future<List<PurchaseRequest>> purchaseRequestsByStatus(String status) async =>
       _list(await api.get('/purchase-requests/status/$status'), PurchaseRequest.fromJson);
-  Future<void> createPurchaseRequest({
-    required int requisitionId,
-    required String by,
-    required String justification,
-    required List<Map<String, dynamic>> items,
-  }) =>
-      api.post('/purchase-requests',
-          body: {'requisitionId': requisitionId, 'requestedBy': by, 'justification': justification, 'items': items});
-  Future<void> submitDirectorate(int id, String om, String comments) => api.post(
-      '/purchase-requests/$id/submit-for-directorate-approval',
-      query: {'operationsManager': om, 'comments': comments});
-  Future<void> od1Approve(int id, String by, String c) =>
-      api.post('/purchase-requests/$id/od1/approve', query: {'approver': by, 'comments': c});
-  Future<void> od1Reject(int id, String by, String c) =>
-      api.post('/purchase-requests/$id/od1/reject', query: {'rejector': by, 'comments': c});
-  Future<void> od2Approve(int id, String by, String c) =>
-      api.post('/purchase-requests/$id/od2/approve', query: {'approver': by, 'comments': c});
-  Future<void> od2Reject(int id, String by, String c) =>
-      api.post('/purchase-requests/$id/od2/reject', query: {'rejector': by, 'comments': c});
-  Future<void> raApprove(int id, String by, String c) =>
-      api.post('/purchase-requests/$id/ra/approve', query: {'approver': by, 'comments': c});
-  Future<void> raReject(int id, String by, String c) =>
-      api.post('/purchase-requests/$id/ra/reject', query: {'rejector': by, 'comments': c});
+  /// Raised by the Stock Controller as a draft. [body] is PurchaseRequestCreateRequest.
+  Future<PurchaseRequest> createPurchaseRequest(Map<String, dynamic> body) async =>
+      PurchaseRequest.fromJson(Map<String, dynamic>.from(await api.post('/purchase-requests', body: body) as Map));
+  Future<void> updatePurchaseRequest(int id, Map<String, dynamic> body) => api.put('/purchase-requests/$id', body: body);
+  Future<void> deletePurchaseRequest(int id) => api.delete('/purchase-requests/$id');
+  Future<void> submitPurchaseRequest(int id) => api.post('/purchase-requests/$id/submit');
+  Future<void> cancelPurchaseRequest(int id) => api.post('/purchase-requests/$id/cancel');
+
+  /// Signs the step that belongs to the signed-in user. [signature] is a PNG data URL.
+  Future<void> approvePurchaseRequest(int id, String signature, String comment) =>
+      api.post('/purchase-requests/$id/approve', body: {
+        'signature': {'image': signature},
+        if (comment.trim().isNotEmpty) 'comment': comment.trim(),
+      });
+  Future<void> rejectPurchaseRequest(int id, String reason) =>
+      api.post('/purchase-requests/$id/reject', body: {'reason': reason.trim()});
+  Future<Uint8List> signatureImage(int id) => api.bytes('/signatures/$id/image');
+
+  /// Suggested quantities for every active item.
+  Future<List<Recommendation>> recommendations() async =>
+      _list(await api.get('/purchase-requests/recommendations', query: {'all': 'true'}), Recommendation.fromJson);
 
   // purchase orders
   Future<List<PurchaseOrder>> purchaseOrders() async =>
@@ -370,6 +370,10 @@ final issuesByRequisitionP = FutureProvider.autoDispose.family<List<StockIssue>,
         (ref, requisitionId) => ref.watch(repoProvider).issuesForRequisition(requisitionId));
 final issuesP = FutureProvider.autoDispose<List<StockIssue>>((ref) => ref.watch(repoProvider).issues());
 final prsP = FutureProvider.autoDispose<List<PurchaseRequest>>((ref) => ref.watch(repoProvider).purchaseRequests());
+final recommendationsP =
+    FutureProvider.autoDispose<List<Recommendation>>((ref) => ref.watch(repoProvider).recommendations());
+final signatureImageP =
+    FutureProvider.autoDispose.family<Uint8List, int>((ref, id) => ref.watch(repoProvider).signatureImage(id));
 final posP = FutureProvider.autoDispose<List<PurchaseOrder>>((ref) => ref.watch(repoProvider).purchaseOrders());
 final grvsP = FutureProvider.autoDispose<List<Grv>>((ref) => ref.watch(repoProvider).grvs());
 
@@ -389,7 +393,7 @@ final grvsForOrderP = FutureProvider.autoDispose.family<List<Grv>, int>(
 void refreshAll(WidgetRef ref) {
   for (final p in [
     departmentsP, categoriesP, itemsP, locationsP, balancesP, movementsP,
-    requisitionsP, issuesP, prsP, posP, grvsP,
+    requisitionsP, issuesP, prsP, posP, grvsP, recommendationsP,
   ]) {
     ref.invalidate(p);
   }

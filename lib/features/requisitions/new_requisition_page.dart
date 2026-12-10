@@ -115,7 +115,8 @@ class _NewRequisitionPageState extends ConsumerState<NewRequisitionPage> {
       ],
       children: [
         AsyncBody<List<Item>>(
-          value: items,
+          // The server refuses inactive items, so do not offer them.
+          value: items.whenData((all) => all.where((i) => i.active).toList()),
           onRetry: () => ref.invalidate(itemsP),
           builder: (catalogue) => catalogue.isEmpty
               ? const Panel(child: Text('The item catalogue is empty. Ask the Stores Controller to add items first (Catalogue).'))

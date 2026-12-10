@@ -2,9 +2,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/api.dart';
 import '../../core/models.dart';
+import '../../core/requisition_progress.dart';
+import '../../core/signature_png.dart';
 import '../../core/state.dart';
 import '../../core/widgets.dart';
+import 'pr_form_dialog.dart';
+
+const _padHeight = 140.0;
 
 class PrDetailPage extends ConsumerStatefulWidget {
   const PrDetailPage({super.key, required this.id});
@@ -15,6 +21,8 @@ class PrDetailPage extends ConsumerStatefulWidget {
 
 class _PrDetailPageState extends ConsumerState<PrDetailPage> {
   final _comment = TextEditingController();
+  final _padKey = GlobalKey();
+  List<List<Offset>> _strokes = const [];
   bool _busy = false;
 
   @override
@@ -28,32 +36,78 @@ class _PrDetailPageState extends ConsumerState<PrDetailPage> {
     final done = await act(context, ref, f, ok);
     if (!mounted) return;
     setState(() => _busy = false);
-    if (done) _comment.clear();
+    if (done) {
+      _comment.clear();
+      _strokes = const [];
+    }
   }
 
-  List<StepInfo> _steps(PurchaseRequest p) {
-    final s = p.status;
-    final returned = s == 'RETURNED_TO_OM';
-    final early = s == 'DRAFT' || returned;
-    BVStepState od(String? by, String? rej) {
-      if (early) return rej != null && returned ? BVStepState.rejected : BVStepState.todo;
-      if (s == 'CANCELLED') return BVStepState.todo;
-      return by != null ? BVStepState.done : BVStepState.current;
-    }
+  Future<void> _sign(PurchaseRequest p) async {
+    final box = _padKey.currentContext?.findRenderObject() as RenderBox?;
+    if (_strokes.isEmpty || box == null) return;
+    final pad = Size(box.size.width, _padHeight);
+    await _run(() async {
+      final image = await signatureDataUrl(_strokes, pad);
+      await ref.read(repoProvider).approvePurchaseRequest(p.id, image, _comment.text);
+    }, 'Signed and approved.');
+  }
 
-    final steps = <StepInfo>[
-      StepInfo('OM', early ? BVStepState.current : BVStepState.done),
-      StepInfo('OD1', od(p.od1By, p.od1RejBy)),
-      StepInfo('OD2', od(p.od2By, p.od2RejBy)),
-    ];
-    if (p.needsRa || p.raBy != null || s == 'PENDING_RA_APPROVAL') {
-      steps.add(StepInfo(
-          'RA',
-          s == 'PENDING_RA_APPROVAL'
-              ? BVStepState.current
-              : (p.raBy != null || s == 'APPROVED' || s == 'CONVERTED_TO_PO' ? BVStepState.done : BVStepState.todo)));
+  Future<void> _reject(PurchaseRequest p) async {
+    final v = await showCommentDialog(context,
+        title: 'Reject purchase request',
+        message: 'A comment is required. Rejection is final: the Stock Controller has to raise a new request.',
+        quickReasons: const ['Budget not available', 'Price too high', 'Duplicate request', 'Not a priority now']);
+    if (v != null && mounted) await _run(() => ref.read(repoProvider).rejectPurchaseRequest(p.id, v), 'Rejected.');
+  }
+
+  Future<void> _edit(Session me, PurchaseRequest p) async {
+    final List<Item> items;
+    final List<Recommendation> recs;
+    try {
+      items = await ref.read(itemsP.future);
+      recs = await ref.read(recommendationsP.future);
+    } catch (e) {
+      if (mounted) snack(context, 'Could not load the items: $e');
+      return;
     }
-    return steps;
+    if (!mounted) return;
+    final res = await showPrFormDialog(context,
+        existing: p, catalogue: items.where((i) => i.active).toList(), recommendations: recs);
+    if (res == null || !mounted) return;
+    final repo = ref.read(repoProvider);
+    await _run(() async {
+      await repo.updatePurchaseRequest(p.id, res.body);
+      if (res.submit) await _submitSaved(p.id, p.number);
+    }, res.submit ? 'Submitted to the Operations Manager.' : 'Draft saved.');
+  }
+
+  /// The changes are already stored at this point, so reload even if submitting fails.
+  Future<void> _submitSaved(int id, String number) async {
+    try {
+      await ref.read(repoProvider).submitPurchaseRequest(id);
+    } on ApiException catch (e) {
+      refreshAll(ref);
+      throw ApiException('$number was saved as a draft but not submitted: ${e.message}', e.status);
+    }
+  }
+
+  Future<void> _delete(PurchaseRequest p) async {
+    final yes = await confirmDialog(context,
+        title: 'Delete ${p.number}?', message: 'The draft is removed for good.', confirmLabel: 'Delete draft');
+    if (!yes || !mounted) return;
+    final router = GoRouter.of(context);
+    setState(() => _busy = true);
+    final ok = await act(context, ref, () => ref.read(repoProvider).deletePurchaseRequest(p.id), 'Draft deleted.');
+    if (mounted) setState(() => _busy = false);
+    if (ok) router.go('/app/purchases');
+  }
+
+  Future<void> _cancel(PurchaseRequest p) async {
+    final yes = await confirmDialog(context,
+        title: 'Cancel ${p.number}?',
+        message: 'Nobody can sign it after this. You can raise a new request for the same requisition.',
+        confirmLabel: 'Cancel request');
+    if (yes && mounted) await _run(() => ref.read(repoProvider).cancelPurchaseRequest(p.id), 'Purchase request cancelled.');
   }
 
   Future<void> _createPo(Session me, PurchaseRequest p, Map<int, double> ordered) async {
@@ -107,38 +161,20 @@ class _PrDetailPageState extends ConsumerState<PrDetailPage> {
   }
 
   Widget _body(Session me, PurchaseRequest p, List<PurchaseOrder> myOrders, Map<int, double> ordered, bool canPo) {
-    Widget decision(String title, Future<void> Function(String) approve, Future<void> Function(String) reject) => Panel(
-      title: title,
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        TextField(controller: _comment, minLines: 2, maxLines: 4, decoration: const InputDecoration(labelText: 'Your comment (optional for approval)')),
-        const SizedBox(height: 12),
-        Wrap(spacing: 12, runSpacing: 12, alignment: WrapAlignment.end, children: [
-          Builder(builder: (c) => OutlinedButton(
-              style: dangerOutlined(c),
-              onPressed: _busy
-                  ? null
-                  : () async {
-                final v = await showCommentDialog(context,
-                    title: 'Reject purchase request', message: 'A comment is required. The request goes back to the Operations Manager.');
-                if (v != null && mounted) await _run(() => reject(v), 'Rejected. Returned to the Operations Manager.');
-              },
-              child: const Text('Reject'))),
-          Builder(builder: (c) => FilledButton(
-              style: ctaStyle(c),
-              onPressed: _busy ? null : () => _run(() => approve(_comment.text), 'Approved.'),
-              child: const Text('Approve'))),
-        ]),
-      ]),
-    );
-
+    // The server says whose signature is next; the person who raised it cannot sign.
+    final step = approvalStepOf(me.role);
+    final canSign = step != null && p.approval.awaiting.contains(step) && p.raisedBy != me.username;
+    final mine = me.role == Role.stores && (p.raisedBy.isEmpty || me.owns(p.raisedBy));
+    final isDraft = p.status == 'DRAFT';
     final repo = ref.read(repoProvider);
+
     return Column(children: [
       Panel(
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
             Text(p.number, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 18)),
             StatePill(p.status),
-            Text('Total ${money(p.total)}${p.needsRa ? ' (RA approval needed)' : ''}'),
+            Text('Total ${money(p.total)}${p.needsRa ? ' (RA must also sign)' : ''}'),
           ]),
           const SizedBox(height: 12),
           Wrap(spacing: 32, runSpacing: 8, children: [
@@ -146,6 +182,7 @@ class _PrDetailPageState extends ConsumerState<PrDetailPage> {
             Fact('Requested by', p.requestedBy),
             Fact('Department', p.department),
             Fact('Date', p.date == null ? '' : dmy(p.date!)),
+            if (p.requiredBy != null) Fact('Required by', dmy(p.requiredBy!)),
           ]),
           const SizedBox(height: 12),
           Text(p.justification),
@@ -157,20 +194,17 @@ class _PrDetailPageState extends ConsumerState<PrDetailPage> {
       Panel(
         title: 'Approvals',
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          ChainStepper(_steps(p)),
+          ChainStepper(p.steps),
           const SizedBox(height: 8),
-          if (p.omBy != null) Text('Operations Manager: ${p.omBy}${p.omDate == null ? '' : ' (${stamp(p.omDate!)})'}${p.omComments == null ? '' : ' - "${p.omComments}"'}'),
-          if (p.od1By != null) Text('OD1: ${p.od1By}${p.od1Date == null ? '' : ' (${stamp(p.od1Date!)})'}${p.od1Comments == null ? '' : ' - "${p.od1Comments}"'}'),
-          if (p.od2By != null) Text('OD2: ${p.od2By}${p.od2Date == null ? '' : ' (${stamp(p.od2Date!)})'}${p.od2Comments == null ? '' : ' - "${p.od2Comments}"'}'),
-          if (p.raBy != null) Text('RA: ${p.raBy}${p.raDate == null ? '' : ' (${stamp(p.raDate!)})'}${p.raComments == null ? '' : ' - "${p.raComments}"'}'),
-          Builder(builder: (c) {
-            final e = Theme.of(c).colorScheme.error;
-            return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              if (p.od1RejBy != null) Text('Rejected by OD1 (${p.od1RejBy}): "${p.od1RejComments ?? ''}"', style: TextStyle(color: e)),
-              if (p.od2RejBy != null) Text('Rejected by OD2 (${p.od2RejBy}): "${p.od2RejComments ?? ''}"', style: TextStyle(color: e)),
-              if (p.raRejBy != null) Text('Rejected by RA (${p.raRejBy}): "${p.raRejComments ?? ''}"', style: TextStyle(color: e)),
-            ]);
-          }),
+          if (p.approval.history.isNotEmpty)
+            for (final e in p.approval.history) _SignedEntry(e)
+          else
+            ..._unsignedHistory(p),
+          if (p.status == 'REJECTED')
+            const Padding(
+              padding: EdgeInsets.only(top: 8),
+              child: Text('Rejection is final. The Stock Controller can raise a new purchase request.'),
+            ),
         ]),
       ),
       const SizedBox(height: 16),
@@ -187,37 +221,64 @@ class _PrDetailPageState extends ConsumerState<PrDetailPage> {
             ),
         ]),
       ),
-      if (me.role == Role.om && (p.status == 'DRAFT' || p.status == 'RETURNED_TO_OM')) ...[
+      if (mine && (isDraft || p.isPending)) ...[
         const SizedBox(height: 16),
         Panel(
-          title: 'Operations Manager',
-          child: Row(children: [
-            const Expanded(child: Text('Review the request, then submit it to OD1 and OD2 for approval.')),
-            Builder(builder: (c) => FilledButton(
-                style: ctaStyle(c),
-                onPressed: _busy
-                    ? null
-                    : () async {
-                  final v = await askFields(context, title: 'Submit for directorate approval', labels: const ['Comments (optional)']);
-                  if (v != null && mounted) {
-                    await _run(() => repo.submitDirectorate(p.id, me.name, v[0]), 'Submitted to OD1 and OD2.');
-                  }
-                },
-                child: const Text('Submit to directorate'))),
+          title: 'Stock Controller',
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(isDraft
+                ? 'This is a draft. Submit it to the Operations Manager for the first signature.'
+                : 'Waiting for signatures. You can still cancel it.'),
+            const SizedBox(height: 12),
+            Wrap(spacing: 12, runSpacing: 12, children: [
+              if (isDraft) ...[
+                Builder(builder: (c) => FilledButton(
+                    style: ctaStyle(c),
+                    onPressed: _busy
+                        ? null
+                        : () => _run(() => repo.submitPurchaseRequest(p.id), 'Submitted to the Operations Manager.'),
+                    child: const Text('Submit for approval'))),
+                OutlinedButton(onPressed: _busy ? null : () => _edit(me, p), child: const Text('Edit')),
+                Builder(builder: (c) => OutlinedButton(
+                    style: dangerOutlined(c), onPressed: _busy ? null : () => _delete(p), child: const Text('Delete draft'))),
+              ] else
+                Builder(builder: (c) => OutlinedButton(
+                    style: dangerOutlined(c), onPressed: _busy ? null : () => _cancel(p), child: const Text('Cancel request'))),
+            ]),
           ]),
         ),
       ],
-      if (me.role == Role.od1 && p.status == 'PENDING_DIRECTORATE_APPROVAL' && p.od1By == null) ...[
+      if (canSign) ...[
         const SizedBox(height: 16),
-        decision('OD1 decision', (c) => repo.od1Approve(p.id, me.name, c), (c) => repo.od1Reject(p.id, me.name, c)),
-      ],
-      if (me.role == Role.od2 && p.status == 'PENDING_DIRECTORATE_APPROVAL' && p.od2By == null) ...[
-        const SizedBox(height: 16),
-        decision('OD2 decision', (c) => repo.od2Approve(p.id, me.name, c), (c) => repo.od2Reject(p.id, me.name, c)),
-      ],
-      if (me.role == Role.ra && p.status == 'PENDING_RA_APPROVAL') ...[
-        const SizedBox(height: 16),
-        decision('Responsible Authority decision', (c) => repo.raApprove(p.id, me.name, c), (c) => repo.raReject(p.id, me.name, c)),
+        Panel(
+          title: 'Your decision',
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            TextField(
+              controller: _comment,
+              minLines: 2,
+              maxLines: 4,
+              maxLength: 1000,
+              decoration: const InputDecoration(labelText: 'Your comment (optional for approval)'),
+            ),
+            const SizedBox(height: 8),
+            const Text('Sign below to approve'),
+            const SizedBox(height: 8),
+            ConstrainedBox(
+              key: _padKey,
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: SignaturePad(height: _padHeight, onChanged: (s) => setState(() => _strokes = s)),
+            ),
+            const SizedBox(height: 12),
+            Wrap(spacing: 12, runSpacing: 12, children: [
+              Builder(builder: (c) => OutlinedButton(
+                  style: dangerOutlined(c), onPressed: _busy ? null : () => _reject(p), child: const Text('Reject'))),
+              Builder(builder: (c) => FilledButton(
+                  style: ctaStyle(c),
+                  onPressed: (_busy || _strokes.isEmpty) ? null : () => _sign(p),
+                  child: const Text('Sign & approve'))),
+            ]),
+          ]),
+        ),
       ],
       if (canPo) ...[
         const SizedBox(height: 16),
@@ -247,6 +308,55 @@ class _PrDetailPageState extends ConsumerState<PrDetailPage> {
         ),
       ],
     ]);
+  }
+}
+
+/// Approvals recorded before signatures existed have names only.
+List<Widget> _unsignedHistory(PurchaseRequest p) {
+  String line(String who, String by, DateTime? at, String? comment) =>
+      '$who: $by${at == null ? '' : ' (${stamp(at)})'}${comment == null ? '' : ' - "$comment"'}';
+  return [
+    if (p.omBy != null) Text(line('Operations Manager', p.omBy!, p.omDate, p.omComments)),
+    if (p.od1By != null) Text(line('OD1', p.od1By!, p.od1Date, p.od1Comments)),
+    if (p.od2By != null) Text(line('OD2', p.od2By!, p.od2Date, p.od2Comments)),
+    if (p.raBy != null) Text(line('RA', p.raBy!, p.raDate, p.raComments)),
+    if (p.od1RejBy != null) Text(line('Rejected by OD1', p.od1RejBy!, null, p.od1RejComments)),
+    if (p.od2RejBy != null) Text(line('Rejected by OD2', p.od2RejBy!, null, p.od2RejComments)),
+    if (p.raRejBy != null) Text(line('Rejected by RA', p.raRejBy!, null, p.raRejComments)),
+  ];
+}
+
+/// One signed decision: who, when, comment and the stored signature image.
+class _SignedEntry extends ConsumerWidget {
+  const _SignedEntry(this.entry);
+  final ApprovalEntry entry;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final e = entry;
+    final t = Theme.of(context);
+    final image = e.signatureId == null ? null : ref.watch(signatureImageP(e.signatureId!));
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Wrap(spacing: 16, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        if (image != null)
+          Container(
+            width: 120,
+            height: 44,
+            color: Colors.white,
+            child: image.when(
+              data: (b) => Image.memory(b, fit: BoxFit.contain, semanticLabel: 'Signature of ${e.by}'),
+              loading: () => const SizedBox(),
+              error: (_, __) => const Icon(Icons.draw_rounded, color: Colors.black45),
+            ),
+          ),
+        Text(
+          '${approvalStepLabel(e.step)}: ${e.approved ? 'signed' : 'rejected'} by ${e.by}'
+          '${e.at == null ? '' : ' (${stamp(e.at!)})'}${e.comment == null ? '' : ' - "${e.comment}"'}',
+          style: e.approved ? null : TextStyle(color: t.colorScheme.error),
+        ),
+      ]),
+    );
   }
 }
 

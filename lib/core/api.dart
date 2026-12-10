@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
@@ -111,6 +112,13 @@ class ApiClient {
 
   Future<dynamic> delete(String path, {Map<String, String?>? query}) =>
       _guard(() async => _decode(await http.delete(_u(path, query), headers: _h)));
+
+  /// Raw bytes of an image endpoint (e.g. a stored signature).
+  Future<Uint8List> bytes(String path) => _guard(() async {
+    final r = await http.get(_u(path), headers: {..._h, 'Accept': '*/*'});
+    if (r.statusCode >= 400) _decode(r); // throws with the server's message
+    return r.bodyBytes;
+  });
 
   /// Connection check that needs no login: the Swagger JSON is public.
   /// On Flutter web this also proves the browser is allowed to call the server (CORS).

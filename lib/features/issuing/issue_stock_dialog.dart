@@ -12,14 +12,9 @@ class IssueSubmission {
   final List<Map<String, dynamic>> lines;
 }
 
-/// How much of a requisition line can still be issued: the smaller of the
-/// requested and the Stores-recommended quantity, minus what was already issued.
-/// This is the same rule the backend applies.
-double remainingToIssue(ReqLine l, double alreadyIssued) {
-  final recommended = (l.recommended ?? 0).toDouble();
-  final cap = recommended < l.quantity ? recommended : l.quantity.toDouble();
-  return cap - alreadyIssued;
-}
+/// How much of a requisition line is still owed: what Stores recommended
+/// (purchased items included) minus what was already issued.
+double remainingToIssue(ReqLine l, double alreadyIssued) => l.issuable - alreadyIssued;
 
 /// Issue stock against an approved requisition.
 ///
@@ -152,7 +147,7 @@ class _IssueDialogState extends State<_IssueDialog> {
               for (final r in _rows) ...[
                 Text(r.line.item.label, style: const TextStyle(fontWeight: FontWeight.w600)),
                 Text(
-                  'Requested ${r.line.quantity} | Recommended ${r.line.recommended ?? 0} | '
+                  'Requested ${r.line.quantity} | Recommended ${r.line.issuable} | '
                   'Still to issue ${qty(r.remaining)} ${r.line.uom}',
                   style: t.labelMedium,
                 ),

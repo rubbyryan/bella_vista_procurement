@@ -196,6 +196,7 @@ String statusLabel(String s) {
   const special = {
     'PENDING_HEAD_APPROVAL': 'Pending Head',
     'PENDING_OM_APPROVAL': 'Pending OM',
+    'PENDING_OM_REVIEW': 'Pending OM',
     'PENDING_DIRECTORATE_APPROVAL': 'Pending OD1 / OD2',
     'PENDING_RA_APPROVAL': 'Pending RA',
     'PENDING_STOCK_VERIFICATION': 'Pending verification',
@@ -255,6 +256,17 @@ class ReqLine {
   final int? shortage;
   final String remarks;
   final bool verified;
+
+  /// Reviewed when Stores could not recommend more than the stock on hand, so the
+  /// missing part is only in [shortage]. Since then recommended == available
+  /// always means a shortage of zero.
+  bool get cappedAtStock => (shortage ?? 0) > 0 && recommended == available;
+
+  /// The most that may ever be issued on this line. Same rule as the server.
+  int get issuable {
+    final total = (recommended ?? 0) + (cappedAtStock ? shortage! : 0);
+    return total < quantity ? total : quantity;
+  }
 }
 
 class Requisition {
@@ -349,13 +361,82 @@ class StockIssue {
 }
 
 // ---------------------------------------------------------------------------
-// Purchase request: Stores > OM > OD1 + OD2 > (RA at USD 1,000 or more)
+// Purchase request: Stock Controller > OM > OD1 + OD2 > (RA above USD 1,000).
+// Every approval is signed; the server decides which signatures are needed.
 // ---------------------------------------------------------------------------
+
+/// Backend step code (ApprovalStep) that an app role signs, or null.
+String? approvalStepOf(Role r) => switch (r) {
+      Role.om => 'OPERATIONS_MANAGER',
+      Role.od1 => 'OD1',
+      Role.od2 => 'OD2',
+      Role.ra => 'RA',
+      _ => null,
+    };
+
+/// Short name for the stepper.
+String approvalStepLabel(String step) => step == 'OPERATIONS_MANAGER' ? 'OM' : step;
+
+/// Full name for sentences.
+String approvalStepTitle(String step) => switch (step) {
+      'OPERATIONS_MANAGER' => 'the Operations Manager',
+      'RA' => 'the Responsible Authority',
+      _ => step,
+    };
+
+/// One signed approval or rejection.
+class ApprovalEntry {
+  ApprovalEntry(this.step, this.approved, this.by, this.comment, this.at, this.signatureId);
+  factory ApprovalEntry.fromJson(Map<String, dynamic> j) {
+    final s = _m(j['signature']);
+    return ApprovalEntry(_s(j['step']), j['decision'] == 'APPROVED', _s(_m(j['approver'])?['fullName']),
+        _sn(j['comment']), _dt(j['decidedAt']), s == null ? null : _i(s['id']));
+  }
+  final String step;
+  final bool approved;
+  final String by;
+  final String? comment;
+  final DateTime? at;
+  final int? signatureId;
+}
+
+/// Where a purchase request stands in its approval chain (ApprovalProgress).
+class Approval {
+  const Approval({this.requiredSteps = const [], this.awaiting = const [], this.history = const []});
+  factory Approval.fromJson(Map<String, dynamic>? j) => j == null
+      ? const Approval()
+      : Approval(
+          requiredSteps: [for (final s in (j['requiredSteps'] as List? ?? const [])) _s(s)],
+          awaiting: [for (final s in (j['awaiting'] as List? ?? const [])) _s(s)],
+          history: _l(j['history'], ApprovalEntry.fromJson),
+        );
+  final List<String> requiredSteps;
+  final List<String> awaiting;
+  final List<ApprovalEntry> history;
+
+  ApprovalEntry? decisionFor(String step) => history.where((e) => e.step == step).firstOrNull;
+}
+
+/// Suggested purchase quantity for an item. Works at zero stock too.
+class Recommendation {
+  Recommendation(this.itemId, this.quantity, this.unitPrice, this.explanation);
+  factory Recommendation.fromJson(Map<String, dynamic> j) => Recommendation(_i(j['itemId']),
+      _d(j['recommendedQuantity']), j['estimatedUnitPrice'] == null ? null : _d(j['estimatedUnitPrice']), _s(j['explanation']));
+  final int itemId;
+  final double quantity;
+
+  /// Price on the last order for the item, if it was ever ordered.
+  final double? unitPrice;
+  final String explanation;
+}
+
 class PrLine {
-  PrLine(this.id, this.item, this.quantity, this.uom, this.unitPrice, this.total, this.remarks);
+  PrLine(this.id, this.item, this.quantity, this.uom, this.unitPrice, this.total, this.remarks, [this.recommended]);
   factory PrLine.fromJson(Map<String, dynamic> j) => PrLine(_i(j['id']), Item.fromJson(_m(j['item']) ?? {}),
-      _d(j['quantity']), _s(j['unitOfMeasure']), _d(j['estimatedUnitPrice']), _d(j['estimatedLineTotal']), _s(j['remarks']));
+      _d(j['quantity']), _s(j['unitOfMeasure']), _d(j['estimatedUnitPrice']), _d(j['estimatedLineTotal']), _s(j['remarks']),
+      j['recommendedQuantity'] == null ? null : _d(j['recommendedQuantity']));
   final int id;
+  final double? recommended;
   final Item item;
   final double quantity;
   final String uom;
@@ -395,14 +476,18 @@ class PurchaseRequest {
     required this.raRejBy,
     required this.raRejComments,
     required this.lines,
+    this.raisedBy = '',
+    this.requiredBy,
+    this.rejectionReason,
+    this.approval = const Approval(),
   });
   factory PurchaseRequest.fromJson(Map<String, dynamic> j) {
     final r = _m(j['requisition']);
     return PurchaseRequest(
       id: _i(j['id']),
       number: _s(j['requestNumber']),
-      requisitionId: _i(r?['id']),
-      requisitionNumber: _s(r?['requisitionNumber']),
+      requisitionId: _i(r?['id'] ?? j['requisitionId']),
+      requisitionNumber: _s(r?['requisitionNumber'] ?? j['requisitionNumber']),
       date: _dt(j['requestDate']),
       requestedBy: _s(j['requestedBy']),
       department: _s(j['requestingDepartment']),
@@ -428,6 +513,10 @@ class PurchaseRequest {
       raRejBy: _sn(j['raRejectedBy']),
       raRejComments: _sn(j['raRejectionComments']),
       lines: _l(j['items'], PrLine.fromJson),
+      raisedBy: _s(_m(j['raisedBy'])?['username']),
+      requiredBy: _dt(j['requiredBy']),
+      rejectionReason: _sn(j['rejectionReason']),
+      approval: Approval.fromJson(_m(j['approval'])),
     );
   }
   final int id;
@@ -445,7 +534,23 @@ class PurchaseRequest {
   final DateTime? omDate, od1Date, od2Date, raDate;
   final List<PrLine> lines;
 
-  bool get needsRa => total >= 1000;
+  /// Login name of the Stock Controller who raised it (empty on old requests).
+  final String raisedBy;
+  final DateTime? requiredBy;
+  final String? rejectionReason;
+  final Approval approval;
+
+  /// Signatures this request needs, in order.
+  List<String> get chain => approval.requiredSteps.isNotEmpty
+      ? approval.requiredSteps
+      : ['OPERATIONS_MANAGER', 'OD1', 'OD2', if (total > 1000) 'RA'];
+
+  bool get needsRa => chain.contains('RA');
+  bool get isApproved => status == 'APPROVED' || status == 'CONVERTED_TO_PO';
+  bool get isPending => approval.awaiting.isNotEmpty;
+
+  /// Closed without buying anything, so a new request may be raised.
+  bool get isClosed => status == 'REJECTED' || status == 'CANCELLED';
   String get summary {
     final n = lines.map((l) => l.item.name).toList();
     final shown = n.take(2).join(', ');

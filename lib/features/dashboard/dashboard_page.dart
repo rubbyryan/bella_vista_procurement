@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'admin_dashboard.dart';
 
 import '../../core/models.dart';
+import '../../core/requisition_progress.dart';
 import '../../core/state.dart';
 import '../../core/widgets.dart';
 import '../stock/stock_page.dart' show lowStockCount;
@@ -49,15 +50,14 @@ class DashboardPage extends ConsumerWidget {
     for (final r in prs) {
       final p = '/app/purchase-requests/${r.id}';
       switch (me.role) {
-        case Role.om:
-          if (r.status == 'DRAFT' || r.status == 'RETURNED_TO_OM') w.add(_Work('Purchase request', r.number, 'Submit to the directorate', p, r.status, r.id));
-        case Role.od1:
-          if (r.status == 'PENDING_DIRECTORATE_APPROVAL' && r.od1By == null) w.add(_Work('Purchase request', r.number, 'Approval needed', p, r.status, r.id));
-        case Role.od2:
-          if (r.status == 'PENDING_DIRECTORATE_APPROVAL' && r.od2By == null) w.add(_Work('Purchase request', r.number, 'Approval needed', p, r.status, r.id));
-        case Role.ra:
-          if (r.status == 'PENDING_RA_APPROVAL') w.add(_Work('Purchase request', r.number, 'Approval needed', p, r.status, r.id));
+        case Role.om || Role.od1 || Role.od2 || Role.ra:
+          if (r.approval.awaiting.contains(approvalStepOf(me.role)) && r.raisedBy != me.username) {
+            w.add(_Work('Purchase request', r.number, 'Your signature is needed', p, r.status, r.id));
+          }
         case Role.stores:
+          if (r.status == 'DRAFT' && (r.raisedBy.isEmpty || me.owns(r.raisedBy))) {
+            w.add(_Work('Purchase request', r.number, 'Submit for approval', p, r.status, r.id));
+          }
           if (r.status == 'APPROVED') w.add(_Work('Purchase request', r.number, 'Create the purchase order', p, r.status, r.id));
         default:
           break;
@@ -185,6 +185,7 @@ class DashboardPage extends ConsumerWidget {
                       b: myReqs[i].summary,
                       chip: StatePill(myReqs[i].status),
                     ),
+                    RequisitionProgressLoader(myReqs[i], compact: true),
                   ],
                   if (myReqs.length > 5)
                     Align(
