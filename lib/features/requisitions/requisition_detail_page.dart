@@ -7,6 +7,7 @@ import '../../core/requisition_progress.dart';
 import '../../core/state.dart';
 import '../../core/theme/bv_theme.dart';
 import '../../core/widgets.dart';
+import '../delivery/sign_for_goods_panel.dart';
 import '../issuing/issue_stock_dialog.dart';
 import '../purchases/pr_form_dialog.dart';
 
@@ -46,6 +47,8 @@ class _RequisitionDetailPageState extends ConsumerState<RequisitionDetailPage> {
     final issues = ref.watch(issuesByRequisitionP(widget.id)).valueOrNull ?? <StockIssue>[]; // GET /stock-issues/requisition/{id}
     final prs = ref.watch(prsP).valueOrNull ?? <PurchaseRequest>[];
     final bal = ref.watch(balancesP).valueOrNull ?? <Balance>[];
+    final pos = ref.watch(posP).valueOrNull ?? <PurchaseOrder>[];
+    final grvs = ref.watch(grvsP).valueOrNull ?? <Grv>[];
 
     return PageBody(
       title: 'Requisition',
@@ -66,14 +69,22 @@ class _RequisitionDetailPageState extends ConsumerState<RequisitionDetailPage> {
               return const Panel(child: Text('You can only view your own requisitions.'));
             }
             return _body(me, r, issues,
-                latestPrFor(r.id, prs), onHandByItem(bal));
+                latestPrFor(r.id, prs), onHandByItem(bal), _toSign(me, r, prs, pos, grvs));
           },
         ),
       ],
     );
   }
 
-  Widget _body(Session me, Requisition r, List<StockIssue> issues, PurchaseRequest? pr, Map<int, double> onHand) {
+  /// Deliveries for this requisition that the signed-in requester must sign.
+  List<Grv> _toSign(Session me, Requisition r, List<PurchaseRequest> prs, List<PurchaseOrder> pos, List<Grv> grvs) {
+    if (!me.owns(r.officer)) return const [];
+    final prIds = prs.where((p) => p.requisitionId == r.id).map((p) => p.id).toSet();
+    final poIds = pos.where((o) => prIds.contains(o.prId)).map((o) => o.id).toSet();
+    return grvs.where((g) => g.awaitingRequester && poIds.contains(g.poId)).toList();
+  }
+
+  Widget _body(Session me, Requisition r, List<StockIssue> issues, PurchaseRequest? pr, Map<int, double> onHand, List<Grv> toSign) {
     final issuedByLine = <int, double>{};
     for (final i in issues) {
       for (final l in i.lines) {
@@ -101,6 +112,7 @@ class _RequisitionDetailPageState extends ConsumerState<RequisitionDetailPage> {
             Fact('Requested by', r.officer),
             Fact('Date', r.date == null ? '' : dmy(r.date!)),
             Fact('Stock controller', r.stockController),
+            if (r.budgetLine.isNotEmpty) Fact('Budget line', r.budgetLine),
           ]),
           const SizedBox(height: 12),
           Text(r.purpose),
@@ -108,6 +120,10 @@ class _RequisitionDetailPageState extends ConsumerState<RequisitionDetailPage> {
       ),
       const SizedBox(height: 16),
       Panel(title: 'Progress', child: RequisitionSteps(r)),
+      for (final g in toSign) ...[
+        const SizedBox(height: 16),
+        SignForGoodsPanel(g, key: ValueKey(g.id)),
+      ],
       if (r.headBy != null || r.omBy != null) ...[
         const SizedBox(height: 16),
         Panel(
@@ -182,8 +198,10 @@ class _RequisitionDetailPageState extends ConsumerState<RequisitionDetailPage> {
             Expanded(
                 child: Text(pr != null
                     ? '${pr.number} was ${pr.status == 'REJECTED' ? 'rejected${pr.rejectionReason == null ? '' : ': "${pr.rejectionReason}"'}' : 'cancelled'}. You can raise a new purchase request.'
-                    : 'Some items are not in stock. The Stock Controller raises a purchase request that references this requisition.')),
-            if (me.role == Role.stores && r.status != 'REJECTED')
+                    : r.isApproved
+                        ? 'Some items are not in stock. The Stock Controller raises a purchase request that references this requisition.'
+                        : 'Some items are not in stock. They can be purchased once the Headmaster and the Operations Manager have approved this requisition.')),
+            if (me.role == Role.stores && r.isApproved)
               Builder(builder: (c) => FilledButton(
                   style: ctaStyle(c), onPressed: _busy ? null : () => _raisePr(me, r), child: const Text('Raise purchase request'))),
           ]),
@@ -317,7 +335,7 @@ class _RequisitionDetailPageState extends ConsumerState<RequisitionDetailPage> {
         requisition: r, shortages: short.values.toList(), recommendations: recs);
     if (res == null || !mounted) return;
     await _run(() => raisePurchaseRequest(ref, res),
-        res.submit ? 'Purchase request submitted to the Operations Manager.' : 'Purchase request saved as a draft.');
+        res.submit ? 'Purchase request submitted for approval.' : 'Purchase request saved as a draft.');
   }
 }
 

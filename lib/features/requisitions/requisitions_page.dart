@@ -3,7 +3,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/models.dart';
-import '../../core/requisition_progress.dart';
 import '../../core/state.dart';
 import '../../core/widgets.dart';
 
@@ -96,7 +95,6 @@ class _RequisitionsPageState extends ConsumerState<RequisitionsPage> {
                       date: list[i].date,
                       chip: StatePill(list[i].status),
                     ),
-                    RequisitionSteps(list[i]),
                   ],
               ]),
             );

@@ -32,6 +32,7 @@ class NewRequisitionPage extends ConsumerStatefulWidget {
 class _NewRequisitionPageState extends ConsumerState<NewRequisitionPage> {
   final _form = GlobalKey<FormState>();
   final _purpose = TextEditingController();
+  final _budget = TextEditingController();
   final _diners = TextEditingController();
   final _lines = <_Line>[_Line()];
   String _dept = 'Science';
@@ -52,6 +53,7 @@ class _NewRequisitionPageState extends ConsumerState<NewRequisitionPage> {
   @override
   void dispose() {
     _purpose.dispose();
+    _budget.dispose();
     _diners.dispose();
     for (final l in _lines) {
       l.dispose();
@@ -83,7 +85,7 @@ class _NewRequisitionPageState extends ConsumerState<NewRequisitionPage> {
         : _purpose.text.trim();
     setState(() => _busy = true);
     final ok = await act(context, ref,
-        () => ref.read(repoProvider).createRequisition(department: _dept, officer: me.name, purpose: purpose, lines: lines),
+        () => ref.read(repoProvider).createRequisition(department: _dept, officer: me.name, purpose: purpose, budgetLine: _budget.text.trim(), lines: lines),
         'Requisition sent to the Stores Controller.');
     if (!mounted) return;
     setState(() => _busy = false);
@@ -152,6 +154,13 @@ class _NewRequisitionPageState extends ConsumerState<NewRequisitionPage> {
                             ),
                           ),
                         ]),
+                        const SizedBox(height: 12),
+                        TextFormField(
+                          controller: _budget,
+                          maxLength: 150,
+                          decoration: const InputDecoration(labelText: 'Budget line', hintText: 'e.g. Kitchen food', counterText: ''),
+                          validator: (v) => (v == null || v.trim().isEmpty) ? 'Which budget line pays for this?' : null,
+                        ),
                         const SizedBox(height: 12),
                         TextFormField(
                           controller: _purpose,

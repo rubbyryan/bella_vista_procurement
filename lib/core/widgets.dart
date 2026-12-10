@@ -417,18 +417,6 @@ class _ChainStepperState extends State<ChainStepper> {
   }
 }
 
-/// The progress circles under a list row.
-class StepRow extends StatelessWidget {
-  const StepRow(this.steps, {super.key});
-  final List<StepInfo> steps;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.only(top: 2, bottom: 12),
-        child: Align(alignment: Alignment.centerLeft, child: ChainStepper(steps)),
-      );
-}
-
 /// A row in a list: reference, two text columns, amount, date, status chip.
 class ListRow extends StatelessWidget {
   const ListRow({

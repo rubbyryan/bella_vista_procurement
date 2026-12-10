@@ -3,7 +3,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api.dart';
 import '../../core/models.dart';
-import '../../core/requisition_progress.dart';
 import '../../core/state.dart';
 import '../../core/widgets.dart';
 import 'pr_form_dialog.dart';
@@ -36,7 +35,7 @@ class _PurchasesPageState extends ConsumerState<PurchasesPage> {
       );
       if (res == null || !mounted) return;
       await act(context, ref, () => raisePurchaseRequest(ref, res),
-          res.submit ? 'Submitted to the Operations Manager.' : 'Draft saved.');
+          res.submit ? 'Submitted for approval.' : 'Draft saved.');
     } on ApiException catch (e) {
       if (mounted) snack(context, e.message);
     } finally {
@@ -50,7 +49,7 @@ class _PurchasesPageState extends ConsumerState<PurchasesPage> {
     if (me == null) return const SizedBox();
     return PageBody(
       title: 'Purchases',
-      subtitle: 'Purchase request: Stock Controller raises > OM signs > OD1 + OD2 sign > RA signs above USD 1,000. Then a purchase order.',
+      subtitle: 'Purchase request: Stock Controller raises > Headmaster and OM approve > OD1 + OD2 above USD 300 > RA above USD 1,000 or outside budget. Then the Head Office Admin raises the purchase order.',
       actions: [
         // Only the Stock Controller raises purchase requests (the server enforces it).
         if (me.role == Role.stores)
@@ -93,7 +92,6 @@ class _PurchasesPageState extends ConsumerState<PurchasesPage> {
                       date: l[i].date,
                       chip: StatePill(l[i].status),
                     ),
-                    StepRow(l[i].steps),
                   ],
                 ]),
               );
@@ -120,7 +118,6 @@ class _PurchasesPageState extends ConsumerState<PurchasesPage> {
                       date: l[i].orderDate,
                       chip: StatePill(l[i].status),
                     ),
-                    StepRow(l[i].steps),
                   ],
                 ]),
               );

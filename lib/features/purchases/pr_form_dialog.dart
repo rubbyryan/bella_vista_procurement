@@ -12,7 +12,7 @@ class PrFormResult {
   PrFormResult(this.body, this.submit);
   final Map<String, dynamic> body;
 
-  /// Send it to the Operations Manager straight away (otherwise keep the draft).
+  /// Send it for approval straight away (otherwise keep the draft).
   final bool submit;
 }
 
@@ -105,6 +105,10 @@ class _PrFormDialogState extends State<_PrFormDialog> {
   late final _just = TextEditingController(
       text: widget.existing?.justification ??
           (widget.requisition == null ? '' : 'Items not in stock. ${widget.requisition!.purpose}'));
+  late final _budget = TextEditingController(text: widget.existing?.budgetLine ?? widget.requisition?.budgetLine ?? '');
+  late final _balance = TextEditingController(text: widget.existing?.budgetBalance?.toStringAsFixed(2) ?? '');
+  late String? _bucket = kBuckets.containsKey(widget.existing?.bucket) ? widget.existing!.bucket : null;
+  late String? _ledger = kLedgerLines.containsKey(widget.existing?.ledgerLine) ? widget.existing!.ledgerLine : null;
   late DateTime? _requiredBy = widget.existing?.requiredBy;
   final _rows = <_Row>[];
 
@@ -134,6 +138,8 @@ class _PrFormDialogState extends State<_PrFormDialog> {
   void dispose() {
     _dept.dispose();
     _just.dispose();
+    _budget.dispose();
+    _balance.dispose();
     for (final r in _rows) {
       r.dispose();
     }
@@ -153,8 +159,17 @@ class _PrFormDialogState extends State<_PrFormDialog> {
 
   double get _total => _rows.fold(0.0, (t, r) => t + r.quantity * r.price);
 
+  double? get _left => double.tryParse(_balance.text.trim());
+  bool get _outside => _left != null && _total > _left! + 0.001;
+
   bool get _valid =>
-      _rows.every((r) => r.valid) && (_linked || (_dept.text.trim().isNotEmpty && _just.text.trim().isNotEmpty));
+      _rows.every((r) => r.valid) &&
+      _budget.text.trim().isNotEmpty &&
+      _left != null &&
+      _left! >= 0 &&
+      _bucket != null &&
+      (_bucket != 'FEES' || _ledger != null) &&
+      (_linked || (_dept.text.trim().isNotEmpty && _just.text.trim().isNotEmpty));
 
   void _finish(bool submit) {
     final d = _requiredBy;
@@ -165,6 +180,10 @@ class _PrFormDialogState extends State<_PrFormDialog> {
         if (requisitionId != 0) 'requisitionId': requisitionId,
         if (!_linked) 'requestingDepartment': _dept.text.trim(),
         'justification': _just.text.trim(),
+        'budgetLine': _budget.text.trim(),
+        'budgetBalance': double.parse(_left!.toStringAsFixed(2)),
+        'bucket': _bucket,
+        if (_ledger != null) 'ledgerLine': _ledger,
         if (d != null)
           'requiredBy': '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}',
         'items': [
@@ -236,7 +255,51 @@ class _PrFormDialogState extends State<_PrFormDialog> {
               ),
             ),
             const SizedBox(height: 12),
-            Text('Estimated total ${money(_total)}${_total > 1000 ? ' (RA must also sign above USD 1,000)' : ''}'),
+            TextField(
+              controller: _budget,
+              maxLength: 150,
+              onChanged: (_) => setState(() {}),
+              decoration: const InputDecoration(labelText: 'Budget line *', counterText: ''),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _balance,
+              onChanged: (_) => setState(() {}),
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(labelText: 'Left on this budget line (USD) *'),
+            ),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<String>(
+              value: _bucket,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'Fee income type that funds it *'),
+              items: [for (final e in kBuckets.entries) DropdownMenuItem(value: e.key, child: Text(e.value))],
+              onChanged: (v) => setState(() {
+                _bucket = v;
+                if (v != 'FEES') _ledger = null;
+              }),
+            ),
+            if (_bucket == 'FEES') ...[
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                value: _ledger,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Fees ledger line *'),
+                items: [for (final e in kLedgerLines.entries) DropdownMenuItem(value: e.key, child: Text(e.value))],
+                onChanged: (v) => setState(() => _ledger = v),
+              ),
+            ],
+            const SizedBox(height: 12),
+            Text('Estimated total ${money(_total)}', style: const TextStyle(fontWeight: FontWeight.w600)),
+            if (_outside)
+              Text('Outside budget: OD1, OD2 and the RA must sign.', style: TextStyle(color: Theme.of(context).colorScheme.error)),
+            Text('Signatures: ${[
+              if (!_linked) 'Headmaster',
+              'OM',
+              if (_outside || _total > 300) ...['OD1', 'OD2'],
+              if (_outside || _total > 1000) 'RA',
+            ].join(' > ')}'),
+            Text(_total >= 500 ? 'Three written quotations are needed before the order.' : 'One quotation is needed before the order.'),
           ]),
         ),
       ),

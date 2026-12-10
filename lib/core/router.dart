@@ -16,6 +16,8 @@ import '../features/dashboard/dashboard_page.dart';
 import '../features/delivery/grv_detail_page.dart';
 import '../features/delivery/grvs_page.dart';
 import '../features/landing/landing_page.dart';
+import '../features/payments/payments_page.dart';
+import '../features/payments/voucher_detail_page.dart';
 import '../features/purchases/po_detail_page.dart';
 import '../features/purchases/pr_detail_page.dart';
 import '../features/purchases/purchases_page.dart';
@@ -67,6 +69,11 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/app/purchase-orders/:id',
             builder: (_, s) => PoDetailPage(id: int.tryParse(s.pathParameters['id'] ?? '') ?? 0),
+          ),
+          GoRoute(path: '/app/payments', builder: (_, __) => const PaymentsPage()),
+          GoRoute(
+            path: '/app/payments/:id',
+            builder: (_, s) => VoucherDetailPage(id: int.tryParse(s.pathParameters['id'] ?? '') ?? 0),
           ),
           GoRoute(path: '/app/deliveries', builder: (_, __) => const GrvsPage()),
           GoRoute(

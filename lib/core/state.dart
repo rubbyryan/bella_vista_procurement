@@ -230,12 +230,14 @@ class Repo {
     required String department,
     required String officer,
     required String purpose,
+    required String budgetLine,
     required List<({int itemId, int qty, String uom, String description})> lines,
   }) =>
       api.post('/requisitions', body: {
         'requestingDepartment': department,
         'requestingOfficer': officer,
         'purpose': purpose,
+        'budgetLine': budgetLine,
         'items': [
           for (final l in lines)
             // Backend DTO: ItemRequisitionLineRequest {itemId, quantity, description}.
@@ -302,6 +304,38 @@ class Repo {
   Future<List<Recommendation>> recommendations() async =>
       _list(await api.get('/purchase-requests/recommendations', query: {'all': 'true'}), Recommendation.fromJson);
 
+  // quotations
+  Future<List<Quotation>> quotations(int purchaseRequestId) async =>
+      _list(await api.get('/purchase-requests/$purchaseRequestId/quotations'), Quotation.fromJson);
+  Future<void> addQuotation(int purchaseRequestId, Map<String, dynamic> body) =>
+      api.post('/purchase-requests/$purchaseRequestId/quotations', body: body);
+  Future<void> deleteQuotation(int purchaseRequestId, int id) =>
+      api.delete('/purchase-requests/$purchaseRequestId/quotations/$id');
+
+  // payment vouchers (raised and paid by the HOA, signed by OM, OD1 and OD2)
+  Future<List<PaymentVoucher>> vouchers() async => _list(await api.get('/payment-vouchers'), PaymentVoucher.fromJson);
+  Future<ThreeWayMatch> match(int purchaseOrderId) async => ThreeWayMatch.fromJson(
+      Map<String, dynamic>.from(await api.get('/payment-vouchers/match/$purchaseOrderId') as Map));
+  Future<void> createVoucher(Map<String, dynamic> body) => api.post('/payment-vouchers', body: body);
+  Future<void> cancelVoucher(int id, String reason) =>
+      api.post('/payment-vouchers/$id/cancel', body: {'reason': reason.trim()});
+  Future<void> authoriseVoucher(int id, String signature, String comment) =>
+      api.post('/payment-vouchers/$id/authorise', body: {
+        'signature': {'image': signature},
+        if (comment.trim().isNotEmpty) 'comment': comment.trim(),
+      });
+  Future<void> rejectVoucher(int id, String reason) =>
+      api.post('/payment-vouchers/$id/reject', body: {'reason': reason.trim()});
+  Future<void> payVoucher(int id, Map<String, dynamic> body) => api.post('/payment-vouchers/$id/pay', body: body);
+
+  // HP4 running balance
+  Future<Map<String, double>> hp4Balances() async => {
+        for (final b in (await api.get('/hp4/balances') as List? ?? []).whereType<Map>())
+          '${b['bucket']}': (b['balance'] as num? ?? 0).toDouble(),
+      };
+  Future<List<Hp4Entry>> hp4Entries() async => _list(await api.get('/hp4/entries'), Hp4Entry.fromJson);
+  Future<void> postHp4(Map<String, dynamic> body) => api.post('/hp4/entries', body: body);
+
   // purchase orders
   Future<List<PurchaseOrder>> purchaseOrders() async =>
       _list(await api.get('/purchase-orders'), PurchaseOrder.fromJson);
@@ -331,6 +365,11 @@ class Repo {
   Future<void> grvSubmit(int id, String by) => api.put('/grvs/$id/submit', query: {'submittedBy': by});
   Future<void> grvVerify(int id, String by, String remarks) =>
       api.put('/grvs/$id/verify', query: {'stockController': by, 'remarks': remarks});
+  /// The person who raised the requisition signs for the goods. [signature] is a PNG data URL.
+  Future<void> grvSignByRequester(int id, String signature, String remarks) => api.put('/grvs/$id/requester-signature', body: {
+        'signature': {'image': signature},
+        if (remarks.trim().isNotEmpty) 'remarks': remarks.trim(),
+      });
   Future<void> grvApprove(int id, String by, String comments) =>
       api.put('/grvs/$id/approve', query: {'operationsManager': by, 'comments': comments});
   Future<void> grvReject(int id, String by, String reason) =>
@@ -374,6 +413,13 @@ final recommendationsP =
     FutureProvider.autoDispose<List<Recommendation>>((ref) => ref.watch(repoProvider).recommendations());
 final signatureImageP =
     FutureProvider.autoDispose.family<Uint8List, int>((ref, id) => ref.watch(repoProvider).signatureImage(id));
+final quotationsP = FutureProvider.autoDispose.family<List<Quotation>, int>(
+        (ref, purchaseRequestId) => ref.watch(repoProvider).quotations(purchaseRequestId));
+final vouchersP = FutureProvider.autoDispose<List<PaymentVoucher>>((ref) => ref.watch(repoProvider).vouchers());
+final matchP = FutureProvider.autoDispose.family<ThreeWayMatch, int>(
+        (ref, purchaseOrderId) => ref.watch(repoProvider).match(purchaseOrderId));
+final hp4BalancesP = FutureProvider.autoDispose<Map<String, double>>((ref) => ref.watch(repoProvider).hp4Balances());
+final hp4EntriesP = FutureProvider.autoDispose<List<Hp4Entry>>((ref) => ref.watch(repoProvider).hp4Entries());
 final posP = FutureProvider.autoDispose<List<PurchaseOrder>>((ref) => ref.watch(repoProvider).purchaseOrders());
 final grvsP = FutureProvider.autoDispose<List<Grv>>((ref) => ref.watch(repoProvider).grvs());
 
@@ -394,9 +440,12 @@ void refreshAll(WidgetRef ref) {
   for (final p in [
     departmentsP, categoriesP, itemsP, locationsP, balancesP, movementsP,
     requisitionsP, issuesP, prsP, posP, grvsP, recommendationsP,
+    vouchersP, hp4BalancesP, hp4EntriesP,
   ]) {
     ref.invalidate(p);
   }
+  ref.invalidate(quotationsP);
+  ref.invalidate(matchP);
   ref.invalidate(categoriesByDeptP);
   ref.invalidate(itemsByCategoryP);
   ref.invalidate(itemsByDeptP);

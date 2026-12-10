@@ -43,23 +43,60 @@ extension PurchaseOrderSteps on PurchaseOrder {
   }
 }
 
+extension VoucherSteps on PaymentVoucher {
+  /// Raised > OM > (OD1 > OD2 above USD 300) > Paid
+  List<StepInfo> get steps {
+    final signed = status == 'AUTHORISED' || status == 'PAID';
+    BVStepState sign(String step) {
+      final d = approval.decisionFor(step);
+      if (d != null) return d.approved ? BVStepState.done : BVStepState.rejected;
+      return approval.awaiting.contains(step) ? BVStepState.current : (signed ? BVStepState.done : BVStepState.todo);
+    }
+
+    return [
+      const StepInfo('Raised', BVStepState.done),
+      for (final s in approval.requiredSteps) StepInfo(approvalStepLabel(s), sign(s)),
+      if (status == 'CANCELLED')
+        const StepInfo('Cancelled', BVStepState.rejected)
+      else
+        StepInfo('Paid', switch (status) {
+          'PAID' => BVStepState.done,
+          'AUTHORISED' => BVStepState.current,
+          _ => BVStepState.todo,
+        }),
+    ];
+  }
+}
+
 extension GrvSteps on Grv {
   List<StepInfo> get steps {
+    // The requester signs only for goods bought for a requisition. Deliveries
+    // handled before this step existed have no signature, so leave it out for them.
+    final past = status == 'PENDING_OM_APPROVAL' || status == 'REJECTED' || stockAdded;
+    final signs = requester != null && (requesterSignedBy != null || !past);
     if (status == 'REJECTED') {
-      return const [
-        StepInfo('Received', BVStepState.done),
-        StepInfo('Verified', BVStepState.done),
-        StepInfo('OM', BVStepState.rejected),
+      return [
+        const StepInfo('Received', BVStepState.done),
+        const StepInfo('Verified', BVStepState.done),
+        if (signs) const StepInfo('Requester', BVStepState.done),
+        const StepInfo('OM', BVStepState.rejected),
       ];
     }
     final cur = switch (status) {
       'DRAFT' => 0,
       'PENDING_STOCK_VERIFICATION' => 1,
-      'PENDING_OM_APPROVAL' => 2,
-      _ => 4, // approved: the stock was added
+      'PENDING_REQUESTER_SIGNATURE' => 2,
+      'PENDING_OM_APPROVAL' => 3,
+      _ => 5, // approved: the stock was added
     };
     BVStepState st(int i) => i < cur ? BVStepState.done : (i == cur ? BVStepState.current : BVStepState.todo);
-    return [StepInfo('Received', st(0)), StepInfo('Verified', st(1)), StepInfo('OM approves', st(2)), StepInfo('In stock', st(3))];
+    return [
+      StepInfo('Received', st(0)),
+      StepInfo('Verified', st(1)),
+      if (signs) StepInfo('Requester', st(2)),
+      StepInfo('OM approves', st(3)),
+      StepInfo('In stock', st(4)),
+    ];
   }
 }
 
@@ -192,7 +229,7 @@ RequisitionProgress requisitionProgress(Requisition r, {PurchaseRequest? pr, Pur
 
     // Signed approvals: OM > OD1 + OD2 > RA (above USD 1,000)
     final submitted = pr != null && pr.status != 'DRAFT' && pr.status != 'CANCELLED';
-    final chain = pr?.chain ?? const ['OPERATIONS_MANAGER', 'OD1', 'OD2'];
+    final chain = pr?.chain ?? const ['OPERATIONS_MANAGER']; // more sign once the amount is known
     for (final step in chain) {
       final st = (submitted && pr != null) ? pr.stepState(step) : BVStepState.todo;
       final d = pr?.approval.decisionFor(step);
@@ -216,7 +253,7 @@ RequisitionProgress requisitionProgress(Requisition r, {PurchaseRequest? pr, Pur
       poDetail = 'Purchase order ${po.number} is being prepared.';
     } else if (prApproved) {
       poState = BVStepState.current;
-      poDetail = 'Approved. Waiting for the purchase order to be raised.';
+      poDetail = 'Approved. Waiting for the Head Office Admin to raise the purchase order.';
     } else {
       poState = BVStepState.todo;
     }
@@ -232,6 +269,7 @@ RequisitionProgress requisitionProgress(Requisition r, {PurchaseRequest? pr, Pur
       delState = BVStepState.current;
       delDetail = switch (grv?.status) {
         'DRAFT' || 'PENDING_STOCK_VERIFICATION' => 'Delivery ${grv!.number} arrived and is being checked by Stores.',
+        'PENDING_REQUESTER_SIGNATURE' => 'Delivery ${grv!.number} has been checked. Waiting for the requester to sign for the goods.',
         'PENDING_OM_APPROVAL' => 'Delivery ${grv!.number} is waiting for the Operations Manager to add it to stock.',
         _ => po.status == 'PARTIALLY_RECEIVED'
             ? 'Part of the order has been delivered. Waiting for the rest from ${po.supplier}.'
@@ -278,7 +316,7 @@ RequisitionProgress requisitionProgress(Requisition r, {PurchaseRequest? pr, Pur
 // ---------------------------------------------------------------------------
 
 /// Progress circles of a requisition, including the purchase, order and delivery
-/// steps when something had to be bought. Used wherever a requisition is shown.
+/// steps when something had to be bought. Shown when a requisition is opened.
 class RequisitionSteps extends ConsumerWidget {
   const RequisitionSteps(this.requisition, {super.key});
   final Requisition requisition;
@@ -308,6 +346,6 @@ class RequisitionSteps extends ConsumerWidget {
       grvs: grvs.valueOrNull ?? const [],
     );
     // Screen readers get the sentence; everyone else sees the circles.
-    return Semantics(label: progress.headline, child: StepRow(progress.steps));
+    return Semantics(label: progress.headline, child: ChainStepper(progress.steps));
   }
 }

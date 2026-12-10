@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models.dart';
-import '../../core/requisition_progress.dart';
 import '../../core/state.dart';
 import '../../core/widgets.dart';
 
@@ -16,7 +15,7 @@ class GrvsPage extends ConsumerWidget {
     final canReceive = me.role == Role.stores || me.role == Role.security;
     return PageBody(
       title: 'Deliveries (GRV)',
-      subtitle: 'Security / receiving officer records the delivery, the Stores Controller verifies, the Operations Manager approves. Approval adds the stock.',
+      subtitle: 'Security / receiving officer records the delivery, the Stores Controller verifies, the requester signs and the Operations Manager approves. Approval adds the stock.',
       children: [
         if (canReceive)
           AsyncBody<List<PurchaseOrder>>(
@@ -44,7 +43,6 @@ class GrvsPage extends ConsumerWidget {
                             date: open[i].expected,
                             chip: StatePill(open[i].status),
                           ),
-                          StepRow(open[i].steps),
                         ],
                       ]),
               );
@@ -70,7 +68,6 @@ class GrvsPage extends ConsumerWidget {
                     date: l[i].deliveryDate,
                     chip: StatePill(l[i].status),
                   ),
-                  StepRow(l[i].steps),
                 ],
               ]),
             );

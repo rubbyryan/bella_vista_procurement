@@ -38,7 +38,7 @@ const kBackendRoles = <BackendRole>[
   BackendRole('SUPER_ADMIN', 'Super Administrator', Role.admin),
   BackendRole('FRO', 'FRO', Role.requester),
   BackendRole('DEPUTY_HEAD', 'Deputy Head', Role.requester),
-  BackendRole('HOA', 'HOA', Role.requester),
+  BackendRole('HOA', 'Head Office Admin (HOA)', Role.hoa),
   BackendRole('TIC_JNR', 'TIC JNR', Role.requester),
   BackendRole('TIC_HIGH', 'TIC HIGH', Role.requester),
   BackendRole('TEACHER_HIGH', 'Teacher (High)', Role.requester),

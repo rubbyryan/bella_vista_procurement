@@ -6,9 +6,12 @@ import '../../core/api.dart';
 import '../../core/models.dart';
 import '../../core/requisition_progress.dart';
 import '../../core/signature_png.dart';
+import '../../core/signatures.dart';
 import '../../core/state.dart';
+import '../../core/theme/bv_theme.dart';
 import '../../core/widgets.dart';
 import 'pr_form_dialog.dart';
+import 'quotations_panel.dart';
 
 const _padHeight = 140.0;
 
@@ -78,7 +81,7 @@ class _PrDetailPageState extends ConsumerState<PrDetailPage> {
     await _run(() async {
       await repo.updatePurchaseRequest(p.id, res.body);
       if (res.submit) await _submitSaved(p.id, p.number);
-    }, res.submit ? 'Submitted to the Operations Manager.' : 'Draft saved.');
+    }, res.submit ? 'Submitted for approval.' : 'Draft saved.');
   }
 
   /// The changes are already stored at this point, so reload even if submitting fails.
@@ -110,10 +113,10 @@ class _PrDetailPageState extends ConsumerState<PrDetailPage> {
     if (yes && mounted) await _run(() => ref.read(repoProvider).cancelPurchaseRequest(p.id), 'Purchase request cancelled.');
   }
 
-  Future<void> _createPo(Session me, PurchaseRequest p, Map<int, double> ordered) async {
+  Future<void> _createPo(Session me, PurchaseRequest p, Map<int, double> ordered, Quotation quote) async {
     final res = await showDialog<Map<String, dynamic>>(
       context: context,
-      builder: (_) => _PoDialog(pr: p, ordered: ordered, me: me.name),
+      builder: (_) => _PoDialog(pr: p, ordered: ordered, me: me.name, quote: quote),
     );
     if (res == null || !mounted) return;
     await _run(() => ref.read(repoProvider).createPurchaseOrder(res), 'Purchase order created (draft). Issue it to send it to the supplier.');
@@ -150,7 +153,8 @@ class _PrDetailPageState extends ConsumerState<PrDetailPage> {
                 ordered[l.prLineId] = (ordered[l.prLineId] ?? 0) + l.quantity;
               }
             }
-            final canPo = me.role == Role.stores &&
+            // The Stock Controller raises the request; the Head Office Admin raises the order.
+            final canPo = me.role == Role.hoa &&
                 (p.status == 'APPROVED' || p.status == 'CONVERTED_TO_PO') &&
                 p.lines.any((l) => l.quantity - (ordered[l.id] ?? 0) > 0);
             return _body(me, p, myOrders, ordered, canPo);
@@ -174,6 +178,7 @@ class _PrDetailPageState extends ConsumerState<PrDetailPage> {
           Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
             Text(p.number, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 18)),
             StatePill(p.status),
+            if (p.outsideBudget) const StatusChip('Outside budget', StatusKind.danger),
             Text('Total ${money(p.total)}${p.needsRa ? ' (RA must also sign)' : ''}'),
           ]),
           const SizedBox(height: 12),
@@ -183,6 +188,9 @@ class _PrDetailPageState extends ConsumerState<PrDetailPage> {
             Fact('Department', p.department),
             Fact('Date', p.date == null ? '' : dmy(p.date!)),
             if (p.requiredBy != null) Fact('Required by', dmy(p.requiredBy!)),
+            if (p.budgetLine.isNotEmpty) Fact('Budget line', p.budgetLine),
+            if (p.budgetBalance != null) Fact('Left on budget line', money(p.budgetBalance!)),
+            if (p.bucket.isNotEmpty) Fact('Funded by', fundingLabel(p.bucket, p.ledgerLine)),
           ]),
           const SizedBox(height: 12),
           Text(p.justification),
@@ -197,7 +205,7 @@ class _PrDetailPageState extends ConsumerState<PrDetailPage> {
           ChainStepper(p.steps),
           const SizedBox(height: 8),
           if (p.approval.history.isNotEmpty)
-            for (final e in p.approval.history) _SignedEntry(e)
+            for (final e in p.approval.history) SignedEntry(e)
           else
             ..._unsignedHistory(p),
           if (p.status == 'REJECTED')
@@ -227,7 +235,7 @@ class _PrDetailPageState extends ConsumerState<PrDetailPage> {
           title: 'Stock Controller',
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(isDraft
-                ? 'This is a draft. Submit it to the Operations Manager for the first signature.'
+                ? 'This is a draft. Submit it for approval.'
                 : 'Waiting for signatures. You can still cancel it.'),
             const SizedBox(height: 12),
             Wrap(spacing: 12, runSpacing: 12, children: [
@@ -236,7 +244,7 @@ class _PrDetailPageState extends ConsumerState<PrDetailPage> {
                     style: ctaStyle(c),
                     onPressed: _busy
                         ? null
-                        : () => _run(() => repo.submitPurchaseRequest(p.id), 'Submitted to the Operations Manager.'),
+                        : () => _run(() => repo.submitPurchaseRequest(p.id), 'Submitted for approval.'),
                     child: const Text('Submit for approval'))),
                 OutlinedButton(onPressed: _busy ? null : () => _edit(me, p), child: const Text('Edit')),
                 Builder(builder: (c) => OutlinedButton(
@@ -280,16 +288,13 @@ class _PrDetailPageState extends ConsumerState<PrDetailPage> {
           ]),
         ),
       ],
-      if (canPo) ...[
+      if (!isDraft) ...[
         const SizedBox(height: 16),
-        Panel(
-          title: 'Purchase order',
-          child: Row(children: [
-            const Expanded(child: Text('Approved. Create the purchase order for the supplier.')),
-            Builder(builder: (c) => FilledButton(
-                style: ctaStyle(c), onPressed: _busy ? null : () => _createPo(me, p, ordered), child: const Text('Create purchase order'))),
-          ]),
-        ),
+        QuotationsPanel(p, onUse: canPo && !_busy ? (q) => _createPo(me, p, ordered, q) : null),
+      ],
+      if (p.isApproved && myOrders.isEmpty && me.role != Role.hoa) ...[
+        const SizedBox(height: 16),
+        const Panel(title: 'Purchase order', child: Text('Approved. Waiting for the Head Office Admin to raise the purchase order.')),
       ],
       if (myOrders.isNotEmpty) ...[
         const SizedBox(height: 16),
@@ -326,43 +331,10 @@ List<Widget> _unsignedHistory(PurchaseRequest p) {
   ];
 }
 
-/// One signed decision: who, when, comment and the stored signature image.
-class _SignedEntry extends ConsumerWidget {
-  const _SignedEntry(this.entry);
-  final ApprovalEntry entry;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final e = entry;
-    final t = Theme.of(context);
-    final image = e.signatureId == null ? null : ref.watch(signatureImageP(e.signatureId!));
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      child: Wrap(spacing: 16, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
-        if (image != null)
-          Container(
-            width: 120,
-            height: 44,
-            color: Colors.white,
-            child: image.when(
-              data: (b) => Image.memory(b, fit: BoxFit.contain, semanticLabel: 'Signature of ${e.by}'),
-              loading: () => const SizedBox(),
-              error: (_, __) => const Icon(Icons.draw_rounded, color: Colors.black45),
-            ),
-          ),
-        Text(
-          '${approvalStepLabel(e.step)}: ${e.approved ? 'signed' : 'rejected'} by ${e.by}'
-          '${e.at == null ? '' : ' (${stamp(e.at!)})'}${e.comment == null ? '' : ' - "${e.comment}"'}',
-          style: e.approved ? null : TextStyle(color: t.colorScheme.error),
-        ),
-      ]),
-    );
-  }
-}
-
 // ---------------------------------------------------------------------------
 class _PoDialog extends StatefulWidget {
-  const _PoDialog({required this.pr, required this.ordered, required this.me});
+  const _PoDialog({required this.pr, required this.ordered, required this.me, required this.quote});
+  final Quotation quote;
   final PurchaseRequest pr;
   final Map<int, double> ordered;
   final String me;
@@ -371,8 +343,8 @@ class _PoDialog extends StatefulWidget {
 }
 
 class _PoDialogState extends State<_PoDialog> {
-  final _supplier = TextEditingController();
-  final _contact = TextEditingController();
+  late final _supplier = TextEditingController(text: widget.quote.supplier);
+  late final _contact = TextEditingController(text: widget.quote.contact);
   final _address = TextEditingController();
   final _location = TextEditingController(text: 'Bella Vista College, Mazowe');
   final _terms = TextEditingController();
@@ -403,7 +375,7 @@ class _PoDialogState extends State<_PoDialog> {
         width: 480,
         child: SingleChildScrollView(
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            TextField(controller: _supplier, onChanged: (_) => setState(() {}), decoration: const InputDecoration(labelText: 'Supplier name *')),
+            TextField(controller: _supplier, readOnly: true, decoration: const InputDecoration(labelText: 'Supplier (from the quotation)')),
             const SizedBox(height: 8),
             TextField(controller: _contact, decoration: const InputDecoration(labelText: 'Supplier contact')),
             const SizedBox(height: 8),

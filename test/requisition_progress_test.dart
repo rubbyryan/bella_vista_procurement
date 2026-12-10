@@ -98,4 +98,25 @@ void main() {
     });
     expect(old.issuable, 10);
   });
+
+  Grv grv(String status, {String? requester = 'chef', String? signedBy}) =>
+      Grv.fromJson({'id': 8, 'status': status, 'requester': requester, 'requesterSignedBy': signedBy});
+  List<String> labels(Grv g) => [for (final s in g.steps) s.label];
+  String now(Grv g) => g.steps.firstWhere((s) => s.state == BVStepState.current).label;
+
+  test('a delivery for a requisition waits for the requester before the OM', () {
+    expect(labels(grv('DRAFT')), ['Received', 'Verified', 'Requester', 'OM approves', 'In stock']);
+    expect(now(grv('PENDING_REQUESTER_SIGNATURE')), 'Requester');
+    expect(now(grv('PENDING_OM_APPROVAL', signedBy: 'T Chef')), 'OM approves');
+    expect(grv('FULLY_ACCEPTED', signedBy: 'T Chef').steps.every((s) => s.state == BVStepState.done), isTrue);
+  });
+
+  test('a restock delivery has no requester step', () {
+    expect(labels(grv('DRAFT', requester: null)), ['Received', 'Verified', 'OM approves', 'In stock']);
+    expect(now(grv('PENDING_OM_APPROVAL', requester: null)), 'OM approves');
+  });
+
+  test('a delivery verified before signing existed does not claim a signature', () {
+    expect(labels(grv('FULLY_ACCEPTED')), isNot(contains('Requester')));
+  });
 }

@@ -4,7 +4,6 @@ import 'package:go_router/go_router.dart';
 import 'admin_dashboard.dart';
 
 import '../../core/models.dart';
-import '../../core/requisition_progress.dart';
 import '../../core/state.dart';
 import '../../core/widgets.dart';
 import '../stock/stock_page.dart' show lowStockCount;
@@ -29,7 +28,8 @@ class DashboardPage extends ConsumerWidget {
     return 'Good evening';
   }
 
-  List<_Work> _work(Session me, List<Requisition> reqs, List<PurchaseRequest> prs, List<PurchaseOrder> pos, List<Grv> grvs) {
+  List<_Work> _work(Session me, List<Requisition> reqs, List<PurchaseRequest> prs, List<PurchaseOrder> pos, List<Grv> grvs,
+      List<PaymentVoucher> vouchers) {
     final w = <_Work>[];
     for (final r in reqs) {
       final p = '/app/requisitions/${r.id}';
@@ -50,7 +50,7 @@ class DashboardPage extends ConsumerWidget {
     for (final r in prs) {
       final p = '/app/purchase-requests/${r.id}';
       switch (me.role) {
-        case Role.om || Role.od1 || Role.od2 || Role.ra:
+        case Role.head || Role.om || Role.od1 || Role.od2 || Role.ra:
           if (r.approval.awaiting.contains(approvalStepOf(me.role)) && r.raisedBy != me.username) {
             w.add(_Work('Purchase request', r.number, 'Your signature is needed', p, r.status, r.id));
           }
@@ -58,6 +58,7 @@ class DashboardPage extends ConsumerWidget {
           if (r.status == 'DRAFT' && (r.raisedBy.isEmpty || me.owns(r.raisedBy))) {
             w.add(_Work('Purchase request', r.number, 'Submit for approval', p, r.status, r.id));
           }
+        case Role.hoa:
           if (r.status == 'APPROVED') w.add(_Work('Purchase request', r.number, 'Create the purchase order', p, r.status, r.id));
         default:
           break;
@@ -65,8 +66,13 @@ class DashboardPage extends ConsumerWidget {
     }
     for (final o in pos) {
       final p = '/app/purchase-orders/${o.id}';
-      if (me.role == Role.stores || me.role == Role.om) {
+      if (me.role == Role.hoa) {
         if (o.status == 'DRAFT') w.add(_Work('Purchase order', o.number, 'Issue to the supplier', p, o.status, o.id));
+        // Goods have arrived and nothing has been vouchered yet.
+        if ((o.status == 'PARTIALLY_RECEIVED' || o.status == 'FULLY_RECEIVED') &&
+            !vouchers.any((v) => v.poId == o.id && !v.isClosed)) {
+          w.add(_Work('Purchase order', o.number, 'Match the invoice and raise the payment voucher', p, o.status, o.id));
+        }
       }
       if ((me.role == Role.stores || me.role == Role.security) && (o.status == 'ISSUED' || o.status == 'PARTIALLY_RECEIVED')) {
         w.add(_Work('Purchase order', o.number, 'Receive the delivery when it arrives', p, o.status, o.id));
@@ -76,7 +82,21 @@ class DashboardPage extends ConsumerWidget {
       final p = '/app/deliveries/${g.id}';
       if (g.status == 'DRAFT' && (me.role == Role.stores || me.role == Role.security)) w.add(_Work('Delivery', g.number, 'Submit for verification', p, g.status, g.id));
       if (g.status == 'PENDING_STOCK_VERIFICATION' && me.role == Role.stores) w.add(_Work('Delivery', g.number, 'Verify the delivery', p, g.status, g.id));
+      if (g.awaitingRequester && me.owns(g.requester ?? '')) {
+        // Requesters have no Deliveries page, so they sign on their requisition.
+        final reqId = prs.where((r) => r.id == pos.where((o) => o.id == g.poId).firstOrNull?.prId).firstOrNull?.requisitionId;
+        if (reqId != null) w.add(_Work('Delivery', g.number, 'Sign for the goods', '/app/requisitions/$reqId', g.status, g.id));
+      }
       if (g.status == 'PENDING_OM_APPROVAL' && me.role == Role.om) w.add(_Work('Delivery', g.number, 'Approve and add to stock', p, g.status, g.id));
+    }
+    for (final v in vouchers) {
+      final p = '/app/payments/${v.id}';
+      if (v.approval.awaiting.contains(approvalStepOf(me.role)) && v.raisedBy != me.username) {
+        w.add(_Work('Payment voucher', v.number, 'Your signature is needed', p, v.status, v.id));
+      }
+      if (v.status == 'AUTHORISED' && me.role == Role.hoa) {
+        w.add(_Work('Payment voucher', v.number, 'Pay from HP4', p, v.status, v.id));
+      }
     }
     return w;
   }
@@ -90,6 +110,9 @@ class DashboardPage extends ConsumerWidget {
     final prsA = ref.watch(prsP);
     final posA = ref.watch(posP);
     final grvsA = ref.watch(grvsP);
+    final vouchers = canSeePayments(me.role)
+        ? (ref.watch(vouchersP).valueOrNull ?? const <PaymentVoucher>[])
+        : const <PaymentVoucher>[];
     final itemsA = ref.watch(itemsP);
     final balA = ref.watch(balancesP);
 
@@ -111,7 +134,7 @@ class DashboardPage extends ConsumerWidget {
     final prs = prsA.value!;
     final pos = posA.value!;
     final grvs = grvsA.value!;
-    final work = _work(me, reqs, prs, pos, grvs)..sort((a, b) => a.at.compareTo(b.at));
+    final work = _work(me, reqs, prs, pos, grvs, vouchers)..sort((a, b) => a.at.compareTo(b.at));
     final low = (itemsA.valueOrNull != null && balA.valueOrNull != null) ? lowStockCount(itemsA.valueOrNull!, balA.valueOrNull!) : null;
     void go(String p) => context.go(p);
     final myReqs = me.role == Role.requester
@@ -133,6 +156,13 @@ class DashboardPage extends ConsumerWidget {
           value: '${prs.where((p) => !const ['CONVERTED_TO_PO', 'CANCELLED', 'REJECTED'].contains(p.status)).length}',
           icon: Icons.shopping_cart_rounded,
           onTap: () => go('/app/purchases'),
+        ),
+      if (me.role == Role.hoa || me.role == Role.om || me.role == Role.od1 || me.role == Role.od2)
+        KpiCard(
+          label: 'Unpaid vouchers',
+          value: '${vouchers.where((v) => !v.isClosed && v.status != 'PAID').length}',
+          icon: Icons.payments_rounded,
+          onTap: () => go('/app/payments'),
         ),
       if (me.role == Role.stores || me.role == Role.om || me.role == Role.security)
         KpiCard(
@@ -185,7 +215,6 @@ class DashboardPage extends ConsumerWidget {
                       b: myReqs[i].summary,
                       chip: StatePill(myReqs[i].status),
                     ),
-                    RequisitionSteps(myReqs[i]),
                   ],
                   if (myReqs.length > 5)
                     Align(

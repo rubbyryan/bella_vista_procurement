@@ -6,6 +6,7 @@ import '../../core/models.dart';
 import '../../core/requisition_progress.dart';
 import '../../core/state.dart';
 import '../../core/widgets.dart';
+import '../payments/po_payments_panel.dart';
 
 class PoDetailPage extends ConsumerStatefulWidget {
   const PoDetailPage({super.key, required this.id});
@@ -36,16 +37,6 @@ class _PoDetailPageState extends ConsumerState<PoDetailPage> {
     );
     if (body == null || !mounted) return;
     await _run(() => ref.read(repoProvider).createGrv(body), 'Goods received voucher created (draft).');
-  }
-
-  /// A draft order cannot be received (the backend only accepts a GRV against an
-  /// ISSUED or PARTIALLY_RECEIVED order), so issue it first, then open the GRV dialog.
-  Future<void> _issueAndReceive(Session me, PurchaseOrder o, Map<int, double> received) async {
-    setState(() => _busy = true);
-    final ok = await act(context, ref, () => ref.read(repoProvider).issuePo(o.id, me.name), 'Purchase order issued to the supplier.');
-    if (!mounted) return;
-    setState(() => _busy = false);
-    if (ok) await _receive(me, o, received);
   }
 
   @override
@@ -82,13 +73,10 @@ class _PoDetailPageState extends ConsumerState<PoDetailPage> {
             final receiver = me.role == Role.stores || me.role == Role.security;
             final outstanding = o.lines.any((l) => l.quantity - (received[l.id] ?? 0) > 0);
             final canReceive = receiver && (o.status == 'ISSUED' || o.status == 'PARTIALLY_RECEIVED') && outstanding;
-            final canIssueAndReceive = me.role == Role.stores && o.status == 'DRAFT' && outstanding;
             // Why receiving is (not) possible right now, shown to Stores / Security.
             final deliveryNote = switch (o.status) {
               _ when canReceive => 'Goods arrived? Record the delivery on a Goods Received Voucher (GRV).',
-              'DRAFT' when me.role == Role.stores =>
-                'This order is still a draft. Issue it to the supplier first, or use "Issue & receive delivery" if the goods are already here.',
-              'DRAFT' => 'This order is still a draft. The Stores Controller must issue it to the supplier before a delivery can be recorded.',
+              'DRAFT' => 'This order is still a draft. The Head Office Admin must issue it to the supplier before a delivery can be recorded.',
               'CANCELLED' => 'This order was cancelled, so nothing can be received.',
               'FULLY_RECEIVED' => 'Everything on this order has been received.',
               _ when o.lines.isEmpty => 'This order has no lines to receive.',
@@ -134,7 +122,7 @@ class _PoDetailPageState extends ConsumerState<PoDetailPage> {
                     ),
                 ]),
               ),
-              if (o.status == 'DRAFT' && (me.role == Role.stores || me.role == Role.om)) ...[
+              if (o.status == 'DRAFT' && me.role == Role.hoa) ...[
                 const SizedBox(height: 16),
                 Panel(
                   title: 'Issue the order',
@@ -162,12 +150,6 @@ class _PoDetailPageState extends ConsumerState<PoDetailPage> {
                   title: 'Delivery',
                   child: Wrap(spacing: 12, runSpacing: 12, crossAxisAlignment: WrapCrossAlignment.center, children: [
                     ConstrainedBox(constraints: const BoxConstraints(maxWidth: 520), child: Text(deliveryNote)),
-                    if (canIssueAndReceive)
-                      Builder(builder: (c) => FilledButton(
-                          style: ctaStyle(c),
-                          onPressed: _busy ? null : () => _issueAndReceive(me, o, received),
-                          child: const Text('Issue & receive delivery')))
-                    else
                       Builder(builder: (c) => FilledButton(
                           style: ctaStyle(c),
                           onPressed: (_busy || !canReceive) ? null : () => _receive(me, o, received),
@@ -190,6 +172,10 @@ class _PoDetailPageState extends ConsumerState<PoDetailPage> {
                       ),
                   ]),
                 ),
+              ],
+              if (canSeePayments(me.role) && o.status != 'DRAFT' && o.status != 'CANCELLED') ...[
+                const SizedBox(height: 16),
+                PoPaymentsPanel(o),
               ],
             ]);
           },

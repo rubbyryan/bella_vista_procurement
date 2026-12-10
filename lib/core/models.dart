@@ -27,7 +27,10 @@ String qty(num v) => v == v.roundToDouble() ? v.toInt().toString() : v.toStringA
 // Roles. The backend has no login yet: the person picks a name and a role, the
 // role only decides which screens and buttons the app shows.
 // ---------------------------------------------------------------------------
-enum Role { requester, stores, head, om, od1, od2, ra, security, admin }
+enum Role { requester, stores, head, om, od1, od2, ra, hoa, security, admin }
+
+/// Roles that see payment vouchers and the HP4 balance (same list as the server).
+bool canSeePayments(Role r) => r != Role.requester && r != Role.security && r != Role.admin;
 
 extension RoleX on Role {
   String get label => switch (this) {
@@ -38,6 +41,7 @@ extension RoleX on Role {
         Role.od1 => 'Operations Directorate 1 (OD1)',
         Role.od2 => 'Operations Directorate 2 (OD2)',
         Role.ra => 'Responsible Authority (RA)',
+        Role.hoa => 'Head Office Admin',
         Role.security => 'Security Officer',
         Role.admin => 'System Administrator',
       };
@@ -178,8 +182,10 @@ StatusKind _kind(String status) {
     case 'CONVERTED_TO_PO':
     case 'CONVERTED_TO_PURCHASE':
     case 'PENDING_STOCK_VERIFICATION':
+    case 'AUTHORISED':
       return StatusKind.inProgress;
     case 'RESOLVED':
+    case 'PAID':
     case 'APPROVED':
     case 'FULLY_RECEIVED':
     case 'FULLY_ACCEPTED':
@@ -200,7 +206,9 @@ String statusLabel(String s) {
     'PENDING_DIRECTORATE_APPROVAL': 'Pending OD1 / OD2',
     'PENDING_RA_APPROVAL': 'Pending RA',
     'PENDING_STOCK_VERIFICATION': 'Pending verification',
+    'PENDING_REQUESTER_SIGNATURE': 'Pending requester',
     'READY_FOR_ISSUE': 'Ready for issue',
+    'AUTHORISED': 'Ready to pay',
     'CONVERTED_TO_PO': 'Purchase order raised',
     'RETURNED_TO_OM': 'Returned to OM',
     'STORES_REVIEW': 'Stores review',
@@ -286,7 +294,9 @@ class Requisition {
     required this.omComments,
     required this.omDate,
     required this.lines,
+    this.budgetLine = '',
   });
+  final String budgetLine;
   factory Requisition.fromJson(Map<String, dynamic> j) => Requisition(
         id: _i(j['id']),
         number: _s(j['requisitionNumber']),
@@ -294,6 +304,7 @@ class Requisition {
         officer: _s(j['requestingOfficer']),
         date: _dt(j['requestDate']),
         purpose: _s(j['purpose']),
+        budgetLine: _s(j['budgetLine']),
         status: _s(j['status']),
         stockController: _s(j['stockController']),
         headBy: _sn(j['headApprovedBy']),
@@ -319,6 +330,10 @@ class Requisition {
   final String? omComments;
   final DateTime? omDate;
   final List<ReqLine> lines;
+
+  /// Approved by the Headmaster and the Operations Manager.
+  bool get isApproved =>
+      const ['READY_FOR_ISSUE', 'PARTIALLY_ISSUED', 'CONVERTED_TO_PURCHASE', 'RESOLVED'].contains(status);
 
   bool get allVerified => lines.isNotEmpty && lines.every((l) => l.verified);
   bool get hasShortage => lines.any((l) => (l.shortage ?? 0) > 0);
@@ -361,12 +376,14 @@ class StockIssue {
 }
 
 // ---------------------------------------------------------------------------
-// Purchase request: Stock Controller > OM > OD1 + OD2 > (RA above USD 1,000).
+// Purchase request (BVC-BOP-PROC-003): Stock Controller > Headmaster (restock only)
+// > OM > OD1 + OD2 above USD 300 > RA above USD 1,000 or outside budget.
 // Every approval is signed; the server decides which signatures are needed.
 // ---------------------------------------------------------------------------
 
 /// Backend step code (ApprovalStep) that an app role signs, or null.
 String? approvalStepOf(Role r) => switch (r) {
+      Role.head => 'HEADMASTER',
       Role.om => 'OPERATIONS_MANAGER',
       Role.od1 => 'OD1',
       Role.od2 => 'OD2',
@@ -375,10 +392,15 @@ String? approvalStepOf(Role r) => switch (r) {
     };
 
 /// Short name for the stepper.
-String approvalStepLabel(String step) => step == 'OPERATIONS_MANAGER' ? 'OM' : step;
+String approvalStepLabel(String step) => switch (step) {
+      'HEADMASTER' => 'Head',
+      'OPERATIONS_MANAGER' => 'OM',
+      _ => step,
+    };
 
 /// Full name for sentences.
 String approvalStepTitle(String step) => switch (step) {
+      'HEADMASTER' => 'the Headmaster',
       'OPERATIONS_MANAGER' => 'the Operations Manager',
       'RA' => 'the Responsible Authority',
       _ => step,
@@ -480,6 +502,11 @@ class PurchaseRequest {
     this.requiredBy,
     this.rejectionReason,
     this.approval = const Approval(),
+    this.budgetLine = '',
+    this.budgetBalance,
+    this.outsideBudget = false,
+    this.bucket = '',
+    this.ledgerLine = '',
   });
   factory PurchaseRequest.fromJson(Map<String, dynamic> j) {
     final r = _m(j['requisition']);
@@ -517,8 +544,17 @@ class PurchaseRequest {
       requiredBy: _dt(j['requiredBy']),
       rejectionReason: _sn(j['rejectionReason']),
       approval: Approval.fromJson(_m(j['approval'])),
+      budgetLine: _s(j['budgetLine']),
+      budgetBalance: j['budgetBalance'] == null ? null : _d(j['budgetBalance']),
+      outsideBudget: j['outsideBudget'] == true,
+      bucket: _s(j['bucket']),
+      ledgerLine: _s(j['ledgerLine']),
     );
   }
+  final String budgetLine;
+  final double? budgetBalance; // left on the budget line when the request was raised
+  final bool outsideBudget;
+  final String bucket, ledgerLine; // fee income type that funds it
   final int id;
   final String number;
   final int requisitionId;
@@ -543,7 +579,10 @@ class PurchaseRequest {
   /// Signatures this request needs, in order.
   List<String> get chain => approval.requiredSteps.isNotEmpty
       ? approval.requiredSteps
-      : ['OPERATIONS_MANAGER', 'OD1', 'OD2', if (total > 1000) 'RA'];
+      : ['OPERATIONS_MANAGER', if (total > 300) ...['OD1', 'OD2'], if (total > 1000) 'RA'];
+
+  /// Written quotations needed before an order (BVC-BOP-PROC-003 s.3.4).
+  int get quotationsNeeded => total >= 500 ? 3 : 1;
 
   bool get needsRa => chain.contains('RA');
   bool get isApproved => status == 'APPROVED' || status == 'CONVERTED_TO_PO';
@@ -594,7 +633,13 @@ class PurchaseOrder {
     required this.preparedBy,
     required this.issuedBy,
     required this.lines,
+    this.budgetLine = '',
+    this.bucket = '',
+    this.ledgerLine = '',
   });
+
+  /// From the purchase request, to classify the payment voucher.
+  final String budgetLine, bucket, ledgerLine;
   factory PurchaseOrder.fromJson(Map<String, dynamic> j) {
     final p = _m(j['purchaseRequest']);
     return PurchaseOrder(
@@ -602,6 +647,9 @@ class PurchaseOrder {
       number: _s(j['orderNumber']),
       prId: _i(p?['id']),
       prNumber: _s(p?['requestNumber']),
+      budgetLine: _s(p?['budgetLine']),
+      bucket: _s(p?['bucket']),
+      ledgerLine: _s(p?['ledgerLine']),
       supplier: _s(j['supplierName']),
       contact: _s(j['supplierContact']),
       orderDate: _dt(j['orderDate']),
@@ -639,7 +687,7 @@ class PurchaseOrder {
 }
 
 // ---------------------------------------------------------------------------
-// Goods Received Voucher: Create > Submit > Stock Controller verifies > OM approves (adds stock)
+// Goods Received Voucher: Create > Submit > Stock Controller verifies > requester signs > OM approves (adds stock)
 // ---------------------------------------------------------------------------
 class GrvLine {
   GrvLine({
@@ -697,6 +745,11 @@ class Grv {
     required this.submittedBy,
     required this.verifiedBy,
     required this.verifyRemarks,
+    required this.requester,
+    required this.requesterSignedBy,
+    required this.requesterSignedAt,
+    required this.requesterRemarks,
+    required this.requesterSignatureId,
     required this.approvedBy,
     required this.approvalComments,
     required this.rejectedBy,
@@ -723,6 +776,11 @@ class Grv {
       submittedBy: _sn(j['submittedBy']),
       verifiedBy: _sn(j['verifiedBy']),
       verifyRemarks: _sn(j['verificationRemarks']),
+      requester: _sn(j['requester']),
+      requesterSignedBy: _sn(j['requesterSignedBy']),
+      requesterSignedAt: _dt(j['requesterSignedAt']),
+      requesterRemarks: _sn(j['requesterRemarks']),
+      requesterSignatureId: j['requesterSignatureId'] == null ? null : _i(j['requesterSignatureId']),
       approvedBy: _sn(j['approvedBy']),
       approvalComments: _sn(j['approvalComments']),
       rejectedBy: _sn(j['rejectedBy']),
@@ -742,9 +800,191 @@ class Grv {
   final DateTime? deliveryDate;
   final String createdBy, receivedBy, vehicle, driver;
   final String? submittedBy, verifiedBy, verifyRemarks, approvedBy, approvalComments, rejectedBy, rejectionReason;
+
+  /// Login name of whoever raised the requisition; null for a restock.
+  final String? requester;
+  final String? requesterSignedBy, requesterRemarks;
+  final DateTime? requesterSignedAt;
+  final int? requesterSignatureId;
   final String remarks;
   final String status;
   final DateTime? date;
   final List<GrvLine> lines;
   bool get stockAdded => status == 'FULLY_ACCEPTED' || status == 'PARTIALLY_ACCEPTED';
+  bool get awaitingRequester => status == 'PENDING_REQUESTER_SIGNATURE';
+}
+
+// ---------------------------------------------------------------------------
+// Quotations, three-way match, payment vouchers and HP4
+// ---------------------------------------------------------------------------
+class Quotation {
+  Quotation(this.id, this.supplier, this.contact, this.amount, this.reference, this.notes, this.by);
+  factory Quotation.fromJson(Map<String, dynamic> j) => Quotation(_i(j['id']), _s(j['supplierName']),
+      _s(j['supplierContact']), _d(j['amount']), _s(j['reference']), _s(j['notes']), _s(_m(j['recordedBy'])?['fullName']));
+  final int id;
+  final String supplier;
+  final String contact;
+  final double amount;
+  final String reference;
+  final String notes;
+  final String by;
+}
+
+class MatchLine {
+  MatchLine(this.item, this.uom, this.ordered, this.accepted, this.unitPrice);
+  factory MatchLine.fromJson(Map<String, dynamic> j) => MatchLine(
+      _s(j['itemName']), _s(j['unitOfMeasure']), _d(j['ordered']), _d(j['accepted']), _d(j['unitPrice']));
+  final String item;
+  final String uom;
+  final double ordered;
+  final double accepted;
+  final double unitPrice;
+}
+
+/// Purchase order against goods received (ThreeWayMatch). The invoice matches
+/// when it is not more than [payable].
+class ThreeWayMatch {
+  ThreeWayMatch(this.supplier, this.orderTotal, this.received, this.vouchered, this.payable, this.lines);
+  factory ThreeWayMatch.fromJson(Map<String, dynamic> j) => ThreeWayMatch(_s(j['supplierName']), _d(j['orderTotal']),
+      _d(j['receivedValue']), _d(j['alreadyVouchered']), _d(j['payable']), _l(j['lines'], MatchLine.fromJson));
+  final String supplier;
+  final double orderTotal;
+  final double received;
+  final double vouchered;
+  final double payable;
+  final List<MatchLine> lines;
+}
+
+const kBuckets = {
+  'FEES': 'Fees',
+  'UNIFORMS_AND_REGALIA': 'Uniforms & Regalia',
+  'TRANSPORT': 'Transport',
+};
+const kLedgerLines = {
+  'TUITION': 'Tuition',
+  'BOARDING': 'Boarding',
+  'LEVIES': 'Levies',
+  'MEALS': 'Meals',
+  'OTHER': 'Other',
+};
+const kPaymentMethods = {
+  'CASH': 'Cash',
+  'BANK_TRANSFER': 'Bank transfer',
+  'CHEQUE': 'Cheque',
+  'MOBILE_MONEY': 'Mobile money',
+  'CARD': 'Card',
+};
+
+/// "Fees: Boarding" or "Transport"
+String fundingLabel(String bucket, String ledgerLine) {
+  final b = kBuckets[bucket] ?? bucket;
+  return ledgerLine.isEmpty ? b : '$b: ${kLedgerLines[ledgerLine] ?? ledgerLine}';
+}
+
+class PaymentVoucher {
+  PaymentVoucher({
+    required this.id,
+    required this.number,
+    required this.poId,
+    required this.poNumber,
+    required this.payee,
+    required this.description,
+    required this.invoiceNumber,
+    required this.invoiceDate,
+    required this.amount,
+    required this.orderTotal,
+    required this.received,
+    required this.vouchered,
+    required this.bucket,
+    required this.ledgerLine,
+    required this.expenditure,
+    required this.budgetLine,
+    required this.status,
+    required this.raisedBy,
+    required this.raisedByName,
+    required this.raisedAt,
+    required this.rejectionReason,
+    required this.cancellationReason,
+    required this.method,
+    required this.reference,
+    required this.paidAt,
+    required this.paidBy,
+    required this.payeeSigner,
+    required this.payeeSignatureId,
+    required this.approval,
+  });
+  factory PaymentVoucher.fromJson(Map<String, dynamic> j) {
+    final sig = _m(j['payeeSignature']);
+    return PaymentVoucher(
+      id: _i(j['id']),
+      number: _s(j['voucherNumber']),
+      poId: _i(j['purchaseOrderId']),
+      poNumber: _s(j['orderNumber']),
+      payee: _s(j['payee']),
+      description: _s(j['description']),
+      invoiceNumber: _s(j['invoiceNumber']),
+      invoiceDate: _dt(j['invoiceDate']),
+      amount: _d(j['amount']),
+      orderTotal: _d(j['orderTotal']),
+      received: _d(j['receivedValue']),
+      vouchered: _d(j['alreadyVouchered']),
+      bucket: _s(j['bucket']),
+      ledgerLine: _s(j['ledgerLine']),
+      expenditure: _s(j['expenditureType']),
+      budgetLine: _s(j['budgetLine']),
+      status: _s(j['status']),
+      raisedBy: _s(_m(j['raisedBy'])?['username']),
+      raisedByName: _s(_m(j['raisedBy'])?['fullName']),
+      raisedAt: _dt(j['raisedAt']),
+      rejectionReason: _sn(j['rejectionReason']),
+      cancellationReason: _sn(j['cancellationReason']),
+      method: _s(j['paymentMethod']),
+      reference: _s(j['paymentReference']),
+      paidAt: _dt(j['paidAt']),
+      paidBy: _s(_m(j['paidBy'])?['fullName']),
+      payeeSigner: _s(sig?['signerName']),
+      payeeSignatureId: sig == null ? null : _i(sig['id']),
+      approval: Approval.fromJson(_m(j['approval'])),
+    );
+  }
+  final int id;
+  final String number;
+  final int poId;
+  final String poNumber;
+  final String payee, description, invoiceNumber;
+  final DateTime? invoiceDate;
+  final double amount, orderTotal, received, vouchered;
+  final String bucket, ledgerLine, expenditure, budgetLine, status;
+  final String raisedBy; // login name
+  final String raisedByName;
+  final DateTime? raisedAt;
+  final String? rejectionReason, cancellationReason;
+  final String method, reference, paidBy, payeeSigner;
+  final DateTime? paidAt;
+  final int? payeeSignatureId;
+  final Approval approval;
+
+  String get funding => fundingLabel(bucket, ledgerLine);
+  bool get isClosed => status == 'REJECTED' || status == 'CANCELLED';
+}
+
+class Hp4Entry {
+  Hp4Entry(this.id, this.bucket, this.type, this.amount, this.balanceAfter, this.voucherId, this.voucherNumber,
+      this.ledgerLine, this.reference, this.description, this.by, this.at);
+  factory Hp4Entry.fromJson(Map<String, dynamic> j) => Hp4Entry(
+      _i(j['id']), _s(j['bucket']), _s(j['type']), _d(j['amount']), _d(j['balanceAfter']), _i(j['voucherId']),
+      _s(j['voucherNumber']), _s(j['ledgerLine']), _s(j['reference']), _s(j['description']),
+      _s(_m(j['postedBy'])?['fullName']), _dt(j['postedAt']));
+  final int id;
+  final String bucket;
+  final String type;
+  final double amount;
+  final double balanceAfter;
+  final int voucherId;
+  final String voucherNumber;
+  final String ledgerLine;
+  final String reference;
+  final String description;
+  final String by;
+  final DateTime? at;
 }
