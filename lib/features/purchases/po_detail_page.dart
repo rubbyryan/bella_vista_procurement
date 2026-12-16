@@ -76,7 +76,7 @@ class _PoDetailPageState extends ConsumerState<PoDetailPage> {
             // Why receiving is (not) possible right now, shown to Stores / Security.
             final deliveryNote = switch (o.status) {
               _ when canReceive => 'Goods arrived? Record the delivery on a Goods Received Voucher (GRV).',
-              'DRAFT' => 'This order is still a draft. The Head Office Admin must issue it to the supplier before a delivery can be recorded.',
+              'DRAFT' => 'This order is still a draft. The Operations Manager must issue it to the supplier before a delivery can be recorded.',
               'CANCELLED' => 'This order was cancelled, so nothing can be received.',
               'FULLY_RECEIVED' => 'Everything on this order has been received.',
               _ when o.lines.isEmpty => 'This order has no lines to receive.',
@@ -122,7 +122,7 @@ class _PoDetailPageState extends ConsumerState<PoDetailPage> {
                     ),
                 ]),
               ),
-              if (o.status == 'DRAFT' && me.role == Role.hoa) ...[
+              if (o.status == 'DRAFT' && me.role == Role.om) ...[
                 const SizedBox(height: 16),
                 Panel(
                   title: 'Issue the order',

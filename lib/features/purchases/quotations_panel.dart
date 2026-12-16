@@ -6,7 +6,7 @@ import '../../core/state.dart';
 import '../../core/widgets.dart';
 
 /// Supplier quotations on a purchase request, cheapest first. The Stock Controller
-/// and the Head Office Admin record them; [onUse] starts an order from one.
+/// and the Operations Manager record them; [onUse] starts an order from one.
 class QuotationsPanel extends ConsumerWidget {
   const QuotationsPanel(this.request, {super.key, this.onUse});
   final PurchaseRequest request;
@@ -44,7 +44,7 @@ class QuotationsPanel extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final role = ref.watch(sessionProvider)?.role;
-    final canEdit = (role == Role.stores || role == Role.hoa) && !request.isClosed;
+    final canEdit = (role == Role.stores || role == Role.om) && !request.isClosed;
     final canDelete = canEdit && request.status != 'CONVERTED_TO_PO';
     final quotes = ref.watch(quotationsP(request.id));
     final list = quotes.valueOrNull ?? const <Quotation>[];

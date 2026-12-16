@@ -29,7 +29,7 @@ class DashboardPage extends ConsumerWidget {
   }
 
   List<_Work> _work(Session me, List<Requisition> reqs, List<PurchaseRequest> prs, List<PurchaseOrder> pos, List<Grv> grvs,
-      List<PaymentVoucher> vouchers) {
+      List<PaymentVoucher> vouchers, List<Advance> advances, List<PettyRequest> petty, PettySummary? box) {
     final w = <_Work>[];
     for (final r in reqs) {
       final p = '/app/requisitions/${r.id}';
@@ -58,16 +58,19 @@ class DashboardPage extends ConsumerWidget {
           if (r.status == 'DRAFT' && (r.raisedBy.isEmpty || me.owns(r.raisedBy))) {
             w.add(_Work('Purchase request', r.number, 'Submit for approval', p, r.status, r.id));
           }
-        case Role.hoa:
-          if (r.status == 'APPROVED') w.add(_Work('Purchase request', r.number, 'Create the purchase order', p, r.status, r.id));
         default:
           break;
+      }
+      if (me.role == Role.om && r.status == 'APPROVED') {
+        w.add(_Work('Purchase request', r.number, 'Create the purchase order', p, r.status, r.id));
       }
     }
     for (final o in pos) {
       final p = '/app/purchase-orders/${o.id}';
+      if (me.role == Role.om && o.status == 'DRAFT') {
+        w.add(_Work('Purchase order', o.number, 'Issue to the supplier', p, o.status, o.id));
+      }
       if (me.role == Role.hoa) {
-        if (o.status == 'DRAFT') w.add(_Work('Purchase order', o.number, 'Issue to the supplier', p, o.status, o.id));
         // Goods have arrived and nothing has been vouchered yet.
         if ((o.status == 'PARTIALLY_RECEIVED' || o.status == 'FULLY_RECEIVED') &&
             !vouchers.any((v) => v.poId == o.id && !v.isClosed)) {
@@ -98,6 +101,48 @@ class DashboardPage extends ConsumerWidget {
         w.add(_Work('Payment voucher', v.number, 'Pay from HP4', p, v.status, v.id));
       }
     }
+    // Purchase advances (BVC-BOP-FIN-028 s.6)
+    for (final a in advances) {
+      final p = '/app/advances/${a.id}';
+      final mine = a.holder.toLowerCase() == me.username.toLowerCase();
+      if (me.role == Role.hoa && a.status == 'AWAITING_PAYMENT' && a.activeVoucher == null) {
+        w.add(_Work('Purchase advance', a.number, 'Raise the advance voucher', p, a.status, a.id));
+      }
+      if (me.role == Role.stores && a.status == 'ISSUED' && a.goodsAt == null) {
+        w.add(_Work('Purchase advance', a.number, 'Check the goods bought (GRV)', p, a.status, a.id));
+      }
+      if (a.status == 'ISSUED' && a.awaitingRequesterSignature && me.owns(a.requester)) {
+        w.add(_Work('Purchase advance', a.number, 'Sign for the goods bought with cash', p, a.status, a.id));
+      }
+      if (me.role == Role.hoa && a.status == 'ISSUED' && a.stockAddedAt != null) {
+        w.add(_Work('Purchase advance', a.number, 'Acquit: receipts and change', p, a.status, a.id));
+      }
+      if (a.overdue && (me.role == Role.hoa || me.role == Role.om || me.role == Role.od1 || me.role == Role.od2)) {
+        w.add(_Work('Purchase advance', a.number, 'Overdue: ${a.holderName} has not acquitted', p, a.status, a.id));
+      }
+      if (mine && a.status == 'ISSUED') {
+        w.add(_Work('Purchase advance', a.number,
+            'Return receipts and change${a.dueBy == null ? '' : ' by ${dmy(a.dueBy!)}'}', p, a.status, a.id));
+      }
+    }
+    // Petty cash (BVC-BOP-FIN-028 s.4)
+    for (final q in petty) {
+      final p = '/app/petty-cash/requests/${q.id}';
+      if (q.status == 'PENDING_OD_APPROVAL' &&
+          ((me.role == Role.od1 && q.od1.isEmpty) || (me.role == Role.od2 && q.od2.isEmpty))) {
+        w.add(_Work('Petty cash', q.number, 'Sign the ${q.typeLabel.toLowerCase()}', p, q.status, q.id));
+      }
+      final needsVoucher = q.isInitial
+          ? q.vouchers.where((v) => !v.isClosed).isEmpty
+          : q.byBucket.any((b) => b.voucher == null || b.voucher!.isClosed);
+      if (me.role == Role.hoa && q.status == 'APPROVED' && needsVoucher) {
+        w.add(_Work('Petty cash', q.number, 'Raise the petty cash voucher', p, q.status, q.id));
+      }
+    }
+    if (me.role == Role.om && box != null && box.overdueCount > 0) {
+      w.add(_Work('Petty cash', 'Box', '${box.overdueCount} handout(s) overdue: collect receipts and change',
+          '/app/petty-cash', 'OPEN', 0));
+    }
     return w;
   }
 
@@ -113,6 +158,13 @@ class DashboardPage extends ConsumerWidget {
     final vouchers = canSeePayments(me.role)
         ? (ref.watch(vouchersP).valueOrNull ?? const <PaymentVoucher>[])
         : const <PaymentVoucher>[];
+    final advances = me.role == Role.security
+        ? const <Advance>[]
+        : (ref.watch(advancesP).valueOrNull ?? const <Advance>[]);
+    final petty = canSeePettyCash(me.role)
+        ? (ref.watch(pettyRequestsP).valueOrNull ?? const <PettyRequest>[])
+        : const <PettyRequest>[];
+    final box = me.role == Role.om ? ref.watch(pettyCashP).valueOrNull : null;
     final itemsA = ref.watch(itemsP);
     final balA = ref.watch(balancesP);
 
@@ -134,7 +186,7 @@ class DashboardPage extends ConsumerWidget {
     final prs = prsA.value!;
     final pos = posA.value!;
     final grvs = grvsA.value!;
-    final work = _work(me, reqs, prs, pos, grvs, vouchers)..sort((a, b) => a.at.compareTo(b.at));
+    final work = _work(me, reqs, prs, pos, grvs, vouchers, advances, petty, box)..sort((a, b) => a.at.compareTo(b.at));
     final low = (itemsA.valueOrNull != null && balA.valueOrNull != null) ? lowStockCount(itemsA.valueOrNull!, balA.valueOrNull!) : null;
     void go(String p) => context.go(p);
     final myReqs = me.role == Role.requester
@@ -153,7 +205,7 @@ class DashboardPage extends ConsumerWidget {
       if (me.role != Role.requester && me.role != Role.head && me.role != Role.security)
         KpiCard(
           label: 'Open purchase requests',
-          value: '${prs.where((p) => !const ['CONVERTED_TO_PO', 'CANCELLED', 'REJECTED'].contains(p.status)).length}',
+          value: '${prs.where((p) => !const ['CONVERTED_TO_PO', 'CONVERTED_TO_ADVANCE', 'CANCELLED', 'REJECTED'].contains(p.status)).length}',
           icon: Icons.shopping_cart_rounded,
           onTap: () => go('/app/purchases'),
         ),

@@ -10,6 +10,8 @@ import '../../core/signatures.dart';
 import '../../core/state.dart';
 import '../../core/theme/bv_theme.dart';
 import '../../core/widgets.dart';
+import '../cash/advance_dialog.dart';
+import '../cash/advances_page.dart';
 import 'pr_form_dialog.dart';
 import 'quotations_panel.dart';
 
@@ -153,8 +155,8 @@ class _PrDetailPageState extends ConsumerState<PrDetailPage> {
                 ordered[l.prLineId] = (ordered[l.prLineId] ?? 0) + l.quantity;
               }
             }
-            // The Stock Controller raises the request; the Head Office Admin raises the order.
-            final canPo = me.role == Role.hoa &&
+            // The Stock Controller raises the request; the Operations Manager raises the order.
+            final canPo = me.role == Role.om &&
                 (p.status == 'APPROVED' || p.status == 'CONVERTED_TO_PO') &&
                 p.lines.any((l) => l.quantity - (ordered[l.id] ?? 0) > 0);
             return _body(me, p, myOrders, ordered, canPo);
@@ -164,7 +166,16 @@ class _PrDetailPageState extends ConsumerState<PrDetailPage> {
     );
   }
 
+  Future<void> _advance(PurchaseRequest p) async {
+    final body = await showAdvanceDialog(context, p);
+    if (body == null || !mounted) return;
+    setState(() => _busy = true);
+    await act(context, ref, () => ref.read(repoProvider).createAdvance(body), 'Advance agreed. The HOA raises the voucher next.');
+    if (mounted) setState(() => _busy = false);
+  }
+
   Widget _body(Session me, PurchaseRequest p, List<PurchaseOrder> myOrders, Map<int, double> ordered, bool canPo) {
+    final advances = (ref.watch(advancesP).valueOrNull ?? const <Advance>[]).where((a) => a.prId == p.id).toList();
     // The server says whose signature is next; the person who raised it cannot sign.
     final step = approvalStepOf(me.role);
     final canSign = step != null && p.approval.awaiting.contains(step) && p.raisedBy != me.username;
@@ -292,9 +303,30 @@ class _PrDetailPageState extends ConsumerState<PrDetailPage> {
         const SizedBox(height: 16),
         QuotationsPanel(p, onUse: canPo && !_busy ? (q) => _createPo(me, p, ordered, q) : null),
       ],
-      if (p.isApproved && myOrders.isEmpty && me.role != Role.hoa) ...[
+      if (p.status == 'APPROVED' && myOrders.isEmpty && me.role == Role.om) ...[
         const SizedBox(height: 16),
-        const Panel(title: 'Purchase order', child: Text('Approved. Waiting for the Head Office Admin to raise the purchase order.')),
+        Panel(
+          title: 'Or buy with cash',
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('For a cash-only purchase, give someone a purchase advance instead of raising a purchase order. '
+                'The HOA pays it from HP4, the goods go through Stores, and the receipts and change come back '
+                'within 2 working days.'),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: _busy ? null : () => _advance(p),
+              icon: const Icon(Icons.payments_outlined),
+              label: const Text('Buy with cash (advance)'),
+            ),
+          ]),
+        ),
+      ],
+      if (advances.isNotEmpty) ...[
+        const SizedBox(height: 16),
+        Panel(title: 'Purchase advance', child: Column(children: [for (final a in advances) AdvanceRow(a)])),
+      ],
+      if (p.isApproved && p.status != 'CONVERTED_TO_ADVANCE' && myOrders.isEmpty && me.role != Role.om) ...[
+        const SizedBox(height: 16),
+        const Panel(title: 'Purchase order', child: Text('Approved. Waiting for the Operations Manager to raise the purchase order.')),
       ],
       if (myOrders.isNotEmpty) ...[
         const SizedBox(height: 16),

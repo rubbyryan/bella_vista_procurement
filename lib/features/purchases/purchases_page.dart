@@ -49,7 +49,7 @@ class _PurchasesPageState extends ConsumerState<PurchasesPage> {
     if (me == null) return const SizedBox();
     return PageBody(
       title: 'Purchases',
-      subtitle: 'Purchase request: Stock Controller raises > Headmaster and OM approve > OD1 + OD2 above USD 300 > RA above USD 1,000 or outside budget. Then the Head Office Admin raises the purchase order.',
+      subtitle: 'Purchase request: Stock Controller raises > Headmaster and OM approve > OD1 + OD2 above USD 300 > RA above USD 1,000 or outside budget. Then the Operations Manager raises the purchase order and the Head Office Admin pays.',
       actions: [
         // Only the Stock Controller raises purchase requests (the server enforces it).
         if (me.role == Role.stores)

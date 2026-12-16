@@ -32,6 +32,10 @@ enum Role { requester, stores, head, om, od1, od2, ra, hoa, security, admin }
 /// Roles that see payment vouchers and the HP4 balance (same list as the server).
 bool canSeePayments(Role r) => r != Role.requester && r != Role.security && r != Role.admin;
 
+/// The petty cash imprest: its custodian (OM), the HOA and the approvers.
+bool canSeePettyCash(Role r) =>
+    r == Role.om || r == Role.hoa || r == Role.od1 || r == Role.od2 || r == Role.ra || r == Role.head;
+
 extension RoleX on Role {
   String get label => switch (this) {
         Role.requester => 'Requester',
@@ -180,6 +184,7 @@ StatusKind _kind(String status) {
     case 'ISSUED':
     case 'PARTIALLY_RECEIVED':
     case 'CONVERTED_TO_PO':
+    case 'CONVERTED_TO_ADVANCE':
     case 'CONVERTED_TO_PURCHASE':
     case 'PENDING_STOCK_VERIFICATION':
     case 'AUTHORISED':
@@ -190,6 +195,8 @@ StatusKind _kind(String status) {
     case 'FULLY_RECEIVED':
     case 'FULLY_ACCEPTED':
     case 'PARTIALLY_ACCEPTED':
+    case 'ACQUITTED':
+    case 'FUNDED':
       return StatusKind.success;
     case 'REJECTED':
       return StatusKind.danger;
@@ -210,6 +217,11 @@ String statusLabel(String s) {
     'READY_FOR_ISSUE': 'Ready for issue',
     'AUTHORISED': 'Ready to pay',
     'CONVERTED_TO_PO': 'Purchase order raised',
+    'CONVERTED_TO_ADVANCE': 'Cash purchase',
+    'AWAITING_PAYMENT': 'Awaiting payment',
+    'ISSUED': 'Issued',
+    'OPEN': 'Awaiting receipt',
+    'PENDING_OD_APPROVAL': 'Pending OD1 / OD2',
     'RETURNED_TO_OM': 'Returned to OM',
     'STORES_REVIEW': 'Stores review',
     'NEW': 'New',
@@ -273,7 +285,9 @@ class ReqLine {
   /// The most that may ever be issued on this line. Same rule as the server.
   int get issuable {
     final total = (recommended ?? 0) + (cappedAtStock ? shortage! : 0);
-    return total < quantity ? total : quantity;
+    final capped = total < quantity ? total : quantity;
+    final rec = recommended ?? 0;
+    return rec > capped ? rec : capped; // may exceed the requested quantity
   }
 }
 
@@ -585,7 +599,7 @@ class PurchaseRequest {
   int get quotationsNeeded => total >= 500 ? 3 : 1;
 
   bool get needsRa => chain.contains('RA');
-  bool get isApproved => status == 'APPROVED' || status == 'CONVERTED_TO_PO';
+  bool get isApproved => status == 'APPROVED' || status == 'CONVERTED_TO_PO' || status == 'CONVERTED_TO_ADVANCE';
   bool get isPending => approval.awaiting.isNotEmpty;
 
   /// Closed without buying anything, so a new request may be raised.
@@ -912,6 +926,9 @@ class PaymentVoucher {
     required this.payeeSigner,
     required this.payeeSignatureId,
     required this.approval,
+    this.purpose = 'SUPPLIER_INVOICE',
+    this.advanceId,
+    this.pettyCashRequestId,
   });
   factory PaymentVoucher.fromJson(Map<String, dynamic> j) {
     final sig = _m(j['payeeSignature']);
@@ -945,11 +962,14 @@ class PaymentVoucher {
       payeeSigner: _s(sig?['signerName']),
       payeeSignatureId: sig == null ? null : _i(sig['id']),
       approval: Approval.fromJson(_m(j['approval'])),
+      purpose: j['purpose'] == null ? 'SUPPLIER_INVOICE' : _s(j['purpose']),
+      advanceId: j['advanceId'] == null ? null : _i(j['advanceId']),
+      pettyCashRequestId: j['pettyCashRequestId'] == null ? null : _i(j['pettyCashRequestId']),
     );
   }
   final int id;
   final String number;
-  final int poId;
+  final int poId; // 0 for an advance or petty cash
   final String poNumber;
   final String payee, description, invoiceNumber;
   final DateTime? invoiceDate;
@@ -966,6 +986,16 @@ class PaymentVoucher {
 
   String get funding => fundingLabel(bucket, ledgerLine);
   bool get isClosed => status == 'REJECTED' || status == 'CANCELLED';
+
+  /// SUPPLIER_INVOICE, PURCHASE_ADVANCE or PETTY_CASH.
+  final String purpose;
+  final int? advanceId, pettyCashRequestId;
+  bool get isSupplierInvoice => purpose == 'SUPPLIER_INVOICE';
+  String get purposeLabel => switch (purpose) {
+        'PURCHASE_ADVANCE' => 'Purchase advance',
+        'PETTY_CASH' => 'Petty cash',
+        _ => 'Supplier invoice',
+      };
 }
 
 class Hp4Entry {
@@ -987,4 +1017,237 @@ class Hp4Entry {
   final String description;
   final String by;
   final DateTime? at;
+}
+
+
+// ---------------------------------------------------------------------------
+// Purchase advances and petty cash (BVC-BOP-FIN-028 s.4 and s.6)
+// ---------------------------------------------------------------------------
+
+/// Suggested cost categories on a voucher (BVC-BOP-FIN-028 s.3).
+const kCostCategories = [
+  'Staff costs', 'Food & catering', 'Teaching & learning materials', 'ICT & robotics', 'Repairs & maintenance',
+  'Utilities', 'Transport & fuel', 'Security', 'Marketing', 'Administration',
+];
+
+class VoucherBrief {
+  VoucherBrief(this.id, this.number, this.status, this.amount, this.bucket, this.ledgerLine);
+  factory VoucherBrief.fromJson(Map<String, dynamic> j) => VoucherBrief(_i(j['id']), _s(j['voucherNumber']),
+      _s(j['status']), _d(j['amount']), _s(j['bucket']), _s(j['ledgerLine']));
+  final int id;
+  final String number, status;
+  final double amount;
+  final String bucket, ledgerLine;
+  bool get isClosed => status == 'REJECTED' || status == 'CANCELLED';
+}
+
+class Holder {
+  Holder(this.username, this.name, this.role);
+  factory Holder.fromJson(Map<String, dynamic> j) => Holder(_s(j['username']), _s(j['fullName']), _s(j['role']));
+  final String username, name, role;
+}
+
+class Holiday {
+  Holiday(this.id, this.date, this.name);
+  factory Holiday.fromJson(Map<String, dynamic> j) => Holiday(_i(j['id']), _dt(j['date']) ?? DateTime(2000), _s(j['name']));
+  final int id;
+  final DateTime date;
+  final String name;
+}
+
+class AdvanceLine {
+  AdvanceLine(this.prLineId, this.itemId, this.itemName, this.uom, this.quantity,
+      [this.locationId, this.location = '', this.rejected = 0, this.rejectionReason = '']);
+  factory AdvanceLine.fromJson(Map<String, dynamic> j) => AdvanceLine(_i(j['purchaseRequestLineId']), _i(j['itemId']),
+      _s(j['itemName']), _s(j['unitOfMeasure']), _d(j['quantity']),
+      j['stockLocationId'] == null ? null : _i(j['stockLocationId']), _s(j['stockLocation']),
+      j['quantityRejected'] == null ? 0 : _d(j['quantityRejected']), _s(j['rejectionReason']));
+  final int prLineId, itemId;
+  final String itemName, uom;
+  final double quantity, rejected;
+  final int? locationId;
+  final String location, rejectionReason;
+}
+
+class Advance {
+  Advance({
+    required this.id, required this.number, required this.prId, required this.prNumber, required this.reqNumber,
+    required this.holder, required this.holderName, required this.amount, required this.description,
+    required this.status, required this.createdBy, required this.createdAt, required this.issuedAt,
+    required this.dueBy, required this.overdue, required this.bucket, required this.ledgerLine,
+    required this.budgetLine, required this.lines, required this.goodsAt, required this.goodsBy,
+    required this.goodsRemarks, required this.goods, required this.receipts, required this.change,
+    required this.receiptRefs, required this.acquittedAt, required this.acquittedBy, required this.cancelReason,
+    required this.vouchers, this.requester = '', this.requesterSignedBy = '', this.requesterSignedAt,
+    this.requesterRemarks = '', this.requesterSignatureId, this.stockAddedAt,
+  });
+  factory Advance.fromJson(Map<String, dynamic> j) => Advance(
+        id: _i(j['id']),
+        number: _s(j['advanceNumber']),
+        prId: _i(j['purchaseRequestId']),
+        prNumber: _s(j['requestNumber']),
+        reqNumber: _s(j['requisitionNumber']),
+        holder: _s(_m(j['holder'])?['username']),
+        holderName: _s(j['holderName']),
+        amount: _d(j['amount']),
+        description: _s(j['description']),
+        status: _s(j['status']),
+        createdBy: _s(_m(j['createdBy'])?['fullName']),
+        createdAt: _dt(j['createdAt']),
+        issuedAt: _dt(j['issuedAt']),
+        dueBy: _dt(j['dueBy']),
+        overdue: j['overdue'] == true,
+        bucket: _s(j['bucket']),
+        ledgerLine: _s(j['ledgerLine']),
+        budgetLine: _s(j['budgetLine']),
+        lines: [for (final x in (j['requestLines'] as List? ?? const [])) AdvanceLine.fromJson(_m(x)!)],
+        goodsAt: _dt(j['goodsReceivedAt']),
+        goodsBy: _s(j['goodsReceivedBy']),
+        goodsRemarks: _s(j['goodsRemarks']),
+        goods: [for (final x in (j['goods'] as List? ?? const [])) AdvanceLine.fromJson(_m(x)!)],
+        receipts: j['receiptsTotal'] == null ? null : _d(j['receiptsTotal']),
+        change: j['changeReturned'] == null ? null : _d(j['changeReturned']),
+        receiptRefs: _s(j['receiptReferences']),
+        acquittedAt: _dt(j['acquittedAt']),
+        acquittedBy: _s(j['acquittedBy']),
+        cancelReason: _s(j['cancellationReason']),
+        vouchers: [for (final x in (j['vouchers'] as List? ?? const [])) VoucherBrief.fromJson(_m(x)!)],
+        requester: _s(j['requester']),
+        requesterSignedBy: _s(j['requesterSignedBy']),
+        requesterSignedAt: _dt(j['requesterSignedAt']),
+        requesterRemarks: _s(j['requesterRemarks']),
+        requesterSignatureId:
+            _m(j['requesterSignature']) == null ? null : _i(_m(j['requesterSignature'])!['id']),
+        stockAddedAt: _dt(j['stockAddedAt']),
+      );
+  /// Who raised the requisition (login name); empty for a restock, which needs no requester signature.
+  final String requester, requesterSignedBy, requesterRemarks;
+  final DateTime? requesterSignedAt, stockAddedAt;
+  final int? requesterSignatureId;
+  bool get needsRequesterSignature => requester.isNotEmpty;
+  bool get awaitingRequesterSignature => goodsAt != null && stockAddedAt == null;
+  final int id, prId;
+  final String number, prNumber, reqNumber, holder, holderName, description, status, createdBy;
+  final double amount;
+  final DateTime? createdAt, issuedAt, dueBy, goodsAt, acquittedAt;
+  final bool overdue;
+  final String bucket, ledgerLine, budgetLine, goodsBy, goodsRemarks, receiptRefs, acquittedBy, cancelReason;
+  final List<AdvanceLine> lines, goods;
+  final double? receipts, change;
+  final List<VoucherBrief> vouchers;
+
+  String get funding => fundingLabel(bucket, ledgerLine);
+  VoucherBrief? get activeVoucher => vouchers.where((v) => !v.isClosed).firstOrNull;
+  bool get isOpen => status == 'AWAITING_PAYMENT' || status == 'ISSUED';
+}
+
+class PettySpend {
+  PettySpend({
+    required this.id, required this.number, required this.spentOn, required this.description, required this.category,
+    required this.bucket, required this.ledgerLine, required this.given, required this.spent, required this.change,
+    required this.recipient, required this.signatureId, required this.receiptRef, required this.status,
+    required this.dueBy, required this.overdue, required this.recordedBy, required this.requestNumber,
+  });
+  factory PettySpend.fromJson(Map<String, dynamic> j) => PettySpend(
+        id: _i(j['id']),
+        number: _s(j['spendNumber']),
+        spentOn: _dt(j['spentOn']),
+        description: _s(j['description']),
+        category: _s(j['category']),
+        bucket: _s(j['bucket']),
+        ledgerLine: _s(j['ledgerLine']),
+        given: _d(j['amountGiven']),
+        spent: j['amountSpent'] == null ? null : _d(j['amountSpent']),
+        change: j['changeReturned'] == null ? null : _d(j['changeReturned']),
+        recipient: _s(j['recipientName']),
+        signatureId: _m(j['recipientSignature']) == null ? null : _i(_m(j['recipientSignature'])!['id']),
+        receiptRef: _s(j['receiptReference']),
+        status: _s(j['status']),
+        dueBy: _dt(j['dueBy']),
+        overdue: j['overdue'] == true,
+        recordedBy: _s(_m(j['recordedBy'])?['fullName']),
+        requestNumber: _s(j['requestNumber']),
+      );
+  final int id;
+  final String number, description, category, bucket, ledgerLine, recipient, receiptRef, status, recordedBy, requestNumber;
+  final DateTime? spentOn, dueBy;
+  final double given;
+  final double? spent, change;
+  final int? signatureId;
+  final bool overdue;
+  bool get isOpen => status == 'OPEN';
+  String get funding => fundingLabel(bucket, ledgerLine);
+}
+
+class PettyBucket {
+  PettyBucket(this.bucket, this.ledgerLine, this.amount, this.voucher);
+  factory PettyBucket.fromJson(Map<String, dynamic> j) => PettyBucket(_s(j['bucket']), _s(j['ledgerLine']),
+      _d(j['amount']), _m(j['voucher']) == null ? null : VoucherBrief.fromJson(_m(j['voucher'])!));
+  final String bucket, ledgerLine;
+  final double amount;
+  final VoucherBrief? voucher;
+}
+
+class PettyRequest {
+  PettyRequest({
+    required this.id, required this.number, required this.type, required this.status, required this.ceiling,
+    required this.cashCounted, required this.receipts, required this.variance, required this.explanation,
+    required this.amount, required this.requestedBy, required this.requestedAt, required this.od1, required this.od1At,
+    required this.od2, required this.od2At, required this.rejectedBy, required this.rejectionReason,
+    required this.fundedAt, required this.byBucket, required this.spends, required this.vouchers,
+    this.od1Comment = '', this.od1SignatureId, this.od2Comment = '', this.od2SignatureId,
+  });
+  factory PettyRequest.fromJson(Map<String, dynamic> j) => PettyRequest(
+        id: _i(j['id']),
+        number: _s(j['requestNumber']),
+        type: _s(j['type']),
+        status: _s(j['status']),
+        ceiling: _d(j['ceiling']),
+        cashCounted: j['cashCounted'] == null ? null : _d(j['cashCounted']),
+        receipts: j['receiptsTotal'] == null ? null : _d(j['receiptsTotal']),
+        variance: j['variance'] == null ? null : _d(j['variance']),
+        explanation: _s(j['varianceExplanation']),
+        amount: _d(j['amount']),
+        requestedBy: _s(_m(j['requestedBy'])?['fullName']),
+        requestedAt: _dt(j['requestedAt']),
+        od1: _s(j['od1ApprovedBy']),
+        od1At: _dt(j['od1ApprovedAt']),
+        od2: _s(j['od2ApprovedBy']),
+        od2At: _dt(j['od2ApprovedAt']),
+        rejectedBy: _s(j['rejectedBy']),
+        rejectionReason: _s(j['rejectionReason']),
+        fundedAt: _dt(j['fundedAt']),
+        byBucket: [for (final x in (j['byBucket'] as List? ?? const [])) PettyBucket.fromJson(_m(x)!)],
+        spends: [for (final x in (j['spends'] as List? ?? const [])) PettySpend.fromJson(_m(x)!)],
+        vouchers: [for (final x in (j['vouchers'] as List? ?? const [])) VoucherBrief.fromJson(_m(x)!)],
+        od1Comment: _s(j['od1Comment']),
+        od1SignatureId: _m(j['od1Signature']) == null ? null : _i(_m(j['od1Signature'])!['id']),
+        od2Comment: _s(j['od2Comment']),
+        od2SignatureId: _m(j['od2Signature']) == null ? null : _i(_m(j['od2Signature'])!['id']),
+      );
+  final String od1Comment, od2Comment;
+  final int? od1SignatureId, od2SignatureId;
+  final int id;
+  final String number, type, status, explanation, requestedBy, od1, od2, rejectedBy, rejectionReason;
+  final double ceiling, amount;
+  final double? cashCounted, receipts, variance;
+  final DateTime? requestedAt, od1At, od2At, fundedAt;
+  final List<PettyBucket> byBucket;
+  final List<PettySpend> spends;
+  final List<VoucherBrief> vouchers;
+  bool get isInitial => type == 'INITIAL';
+  String get typeLabel => isInitial ? 'First issue' : 'Weekly top-up';
+}
+
+class PettySummary {
+  PettySummary(this.ceiling, this.issued, this.cash, this.unclaimed, this.unclaimedCount, this.openCount,
+      this.overdueCount, this.openRequest);
+  factory PettySummary.fromJson(Map<String, dynamic> j) => PettySummary(
+      _d(j['ceiling']), j['issued'] == true, _d(j['cashOnHand']), _d(j['unclaimedTotal']), _i(j['unclaimedCount']),
+      _i(j['openCount']), _i(j['overdueCount']),
+      _m(j['openRequest']) == null ? null : PettyRequest.fromJson(_m(j['openRequest'])!));
+  final double ceiling, cash, unclaimed;
+  final bool issued;
+  final int unclaimedCount, openCount, overdueCount;
+  final PettyRequest? openRequest;
 }

@@ -389,7 +389,7 @@ class _ReviewPanelState extends ConsumerState<_ReviewPanel> {
       final a = int.tryParse(_avail[l.id]!.text);
       final c = int.tryParse(_rec[l.id]!.text);
       if (a == null || c == null || a < 0 || c < 0) return 'Enter available and recommended quantities for every item.';
-      if (c > l.quantity) return 'Recommended quantity cannot exceed the requested quantity (${l.item.name}).';
+      if (c < l.quantity) return '${l.item.name}: recommend at least the ${l.quantity} requested.';
     }
     return null;
   }
@@ -423,7 +423,7 @@ class _ReviewPanelState extends ConsumerState<_ReviewPanel> {
     return Panel(
       title: 'Stores review',
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        const Text('Check each item against stock. Recommend what the requester should receive, even if it is not in stock: anything above the available quantity is the shortage to purchase.'),
+        const Text('Check each item against stock. Recommend what the requester should receive, even if it is not in stock: anything above the available quantity is the shortage to purchase. Recommend at least what was requested; more is allowed.'),
         const SizedBox(height: 12),
         for (final l in widget.r.lines)
           Container(

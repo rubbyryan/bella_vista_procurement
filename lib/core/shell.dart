@@ -19,6 +19,8 @@ const _req = NavItem('/app/requisitions', 'Requisitions', Icons.description_roun
 const _pur = NavItem('/app/purchases', 'Purchases', Icons.shopping_cart_rounded);
 const _pay = NavItem('/app/payments', 'Payments', Icons.payments_rounded);
 const _del = NavItem('/app/deliveries', 'Deliveries', Icons.local_shipping_rounded);
+const _adv = NavItem('/app/advances', 'Advances', Icons.handshake_rounded);
+const _petty = NavItem('/app/petty-cash', 'Petty cash', Icons.savings_rounded);
 const _stock = NavItem('/app/stock', 'Stock', Icons.inventory_2_rounded);
 const _cat = NavItem('/app/catalogue', 'Catalogue', Icons.category_rounded);
 const _items = NavItem('/app/items', 'Items', Icons.list_alt_rounded);
@@ -29,19 +31,24 @@ const _iss = NavItem('/app/issues', 'Stock issues', Icons.outbox_rounded);
 const _bal = NavItem('/app/balances', 'Stock balances', Icons.inventory_rounded);
 const _catalogue = NavItem('/app/items', 'Catalogue', Icons.menu_book_rounded); // read-only view for requesters
 const _usr = NavItem('/app/users', 'Users', Icons.group_rounded);
+const _hol = NavItem('/app/holidays', 'Holidays', Icons.event_busy_rounded);
 const _set = NavItem('/app/settings', 'Settings', Icons.settings_rounded);
 
 /// Every page except user administration.
-const _everything = [_dash, _req, _pur, _pay, _del, _stock, _bal, _iss, _cat, _dep, _cats, _items, _locs, _set];
+const _everything = [_dash, _req, _pur, _pay, _adv, _del, _stock, _bal, _iss, _cat, _dep, _cats, _items, _locs, _set];
+
+/// The same, with petty cash for its custodian (OM), the HOA and the approvers.
+const _withPettyCash = [_dash, _req, _pur, _pay, _adv, _petty, _del, _stock, _bal, _iss, _cat, _dep, _cats, _items, _locs, _set];
 
 /// Menu items depend on the role. Stores, Head, Operations Manager, OD1, OD2, the
 /// Responsible Authority and the Head Office Admin see every page; only the Stores Controller can
 /// change catalogue data, and only a Requester can create requisitions.
 List<NavItem> navFor(Role r) => switch (r) {
-  Role.requester => const [_dash, _req, _cats, _catalogue, _set],
-  Role.stores || Role.head || Role.om || Role.od1 || Role.od2 || Role.ra || Role.hoa => _everything,
+  Role.requester => const [_dash, _req, _adv, _cats, _catalogue, _set], // their own advances only
+  Role.stores => _everything,
+  Role.head || Role.om || Role.od1 || Role.od2 || Role.ra || Role.hoa => _withPettyCash,
   Role.security => const [_dash, _del, _set],
-  Role.admin => const [_dash, _usr, _set],
+  Role.admin => const [_dash, _usr, _hol, _set],
 };
 
 bool canOpen(Role r, String path) {

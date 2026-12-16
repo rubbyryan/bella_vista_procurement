@@ -9,9 +9,14 @@ import '../features/admin/items_page.dart';
 import '../features/stock/stock_balances_page.dart';
 import '../features/issuing/stock_issues_page.dart';
 import '../features/admin/locations_page.dart';
+import '../features/admin/holidays_page.dart';
 import '../features/admin/users_page.dart';
 import '../features/admin/settings_page.dart';
 import '../features/auth/auth_page.dart';
+import '../features/cash/advance_detail_page.dart';
+import '../features/cash/advances_page.dart';
+import '../features/cash/petty_cash_page.dart';
+import '../features/cash/petty_request_page.dart';
 import '../features/dashboard/dashboard_page.dart';
 import '../features/delivery/grv_detail_page.dart';
 import '../features/delivery/grvs_page.dart';
@@ -75,6 +80,16 @@ final routerProvider = Provider<GoRouter>((ref) {
             path: '/app/payments/:id',
             builder: (_, s) => VoucherDetailPage(id: int.tryParse(s.pathParameters['id'] ?? '') ?? 0),
           ),
+          GoRoute(path: '/app/advances', builder: (_, __) => const AdvancesPage()),
+          GoRoute(
+            path: '/app/advances/:id',
+            builder: (_, s) => AdvanceDetailPage(id: int.tryParse(s.pathParameters['id'] ?? '') ?? 0),
+          ),
+          GoRoute(path: '/app/petty-cash', builder: (_, __) => const PettyCashPage()),
+          GoRoute(
+            path: '/app/petty-cash/requests/:id',
+            builder: (_, s) => PettyRequestPage(id: int.tryParse(s.pathParameters['id'] ?? '') ?? 0),
+          ),
           GoRoute(path: '/app/deliveries', builder: (_, __) => const GrvsPage()),
           GoRoute(
             path: '/app/deliveries/:id',
@@ -89,6 +104,7 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(path: '/app/issues', builder: (_, __) => const StockIssuesPage()),
           GoRoute(path: '/app/locations', builder: (_, __) => const LocationsPage()),
           GoRoute(path: '/app/users', builder: (_, __) => const UsersPage()),
+          GoRoute(path: '/app/holidays', builder: (_, __) => const HolidaysPage()),
           GoRoute(path: '/app/settings', builder: (_, __) => const SettingsPage()),
         ],
       ),

@@ -107,8 +107,9 @@ class _VoucherDetailPageState extends ConsumerState<VoucherDetailPage> {
           const SizedBox(height: 12),
           Wrap(spacing: 32, runSpacing: 8, children: [
             Fact('Pay to', v.payee),
-            Fact('Invoice', v.invoiceNumber),
-            Fact('Invoice date', v.invoiceDate == null ? '' : dmy(v.invoiceDate!)),
+            Fact('For', v.purposeLabel),
+            Fact(v.isSupplierInvoice ? 'Invoice' : 'Reference', v.invoiceNumber),
+            if (v.isSupplierInvoice) Fact('Invoice date', v.invoiceDate == null ? '' : dmy(v.invoiceDate!)),
             Fact('Funded by', v.funding),
             Fact('Classification', v.expenditure == 'CAPEX' ? 'Capex' : 'Opex'),
             Fact('Budget line', v.budgetLine),
@@ -116,11 +117,19 @@ class _VoucherDetailPageState extends ConsumerState<VoucherDetailPage> {
             Fact('Raised', v.raisedAt == null ? '' : stamp(v.raisedAt!)),
           ]),
           if (v.description.isNotEmpty) ...[const SizedBox(height: 12), Text(v.description)],
-          TextButton(onPressed: () => context.go('/app/purchase-orders/${v.poId}'), child: Text('Open ${v.poNumber}')),
+          if (v.poId != 0)
+            TextButton(onPressed: () => context.go('/app/purchase-orders/${v.poId}'), child: Text('Open ${v.poNumber}'))
+          else if (v.advanceId != null)
+            TextButton(onPressed: () => context.go('/app/advances/${v.advanceId}'), child: Text('Open advance ${v.invoiceNumber}'))
+          else if (v.pettyCashRequestId != null)
+            TextButton(
+                onPressed: () => context.go('/app/petty-cash/requests/${v.pettyCashRequestId}'),
+                child: Text('Open petty cash request ${v.invoiceNumber}')),
         ]),
       ),
       gap,
       Panel(title: 'Progress', child: ChainStepper(v.steps)),
+      if (v.isSupplierInvoice) ...[
       gap,
       Panel(
         title: 'Three-way match',
@@ -131,6 +140,7 @@ class _VoucherDetailPageState extends ConsumerState<VoucherDetailPage> {
           Fact('Invoice', money(v.amount)),
         ]),
       ),
+      ],
       if (v.approval.history.isNotEmpty || v.isClosed) ...[
         gap,
         Panel(
@@ -141,7 +151,7 @@ class _VoucherDetailPageState extends ConsumerState<VoucherDetailPage> {
             if (v.status == 'REJECTED')
               const Padding(
                 padding: EdgeInsets.only(top: 8),
-                child: Text('Rejection is final. The Head Office Admin can raise a new voucher from the purchase order.'),
+                child: Text('Rejection is final. The Head Office Admin can raise a new voucher.'),
               ),
           ]),
         ),

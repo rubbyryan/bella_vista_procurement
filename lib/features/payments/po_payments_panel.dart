@@ -88,7 +88,9 @@ class VoucherRow extends StatelessWidget {
         path: '/app/payments/${v.id}',
         ref: v.number,
         a: v.payee,
-        b: '${v.poNumber} | invoice ${v.invoiceNumber} | ${v.funding}',
+        b: v.isSupplierInvoice
+            ? '${v.poNumber} | invoice ${v.invoiceNumber} | ${v.funding}'
+            : '${v.purposeLabel} ${v.invoiceNumber} | ${v.funding}',
         amount: v.amount,
         date: v.raisedAt,
         chip: StatePill(v.status),

@@ -241,6 +241,7 @@ RequisitionProgress requisitionProgress(Requisition r, {PurchaseRequest? pr, Pur
       stages.add(ProgressStage(approvalStepLabel(step), st, detail));
     }
     final prApproved = pr != null && (pr.status == 'APPROVED' || pr.status == 'CONVERTED_TO_PO');
+    final cash = pr != null && pr.status == 'CONVERTED_TO_ADVANCE';
 
     // Purchase order
     final BVStepState poState;
@@ -251,9 +252,12 @@ RequisitionProgress requisitionProgress(Requisition r, {PurchaseRequest? pr, Pur
     } else if (po != null) {
       poState = BVStepState.current;
       poDetail = 'Purchase order ${po.number} is being prepared.';
+    } else if (cash) {
+      poState = BVStepState.done;
+      poDetail = 'Being bought with cash: a purchase advance instead of a purchase order.';
     } else if (prApproved) {
       poState = BVStepState.current;
-      poDetail = 'Approved. Waiting for the Head Office Admin to raise the purchase order.';
+      poDetail = 'Approved. Waiting for the Operations Manager to raise the purchase order.';
     } else {
       poState = BVStepState.todo;
     }
@@ -275,6 +279,12 @@ RequisitionProgress requisitionProgress(Requisition r, {PurchaseRequest? pr, Pur
             ? 'Part of the order has been delivered. Waiting for the rest from ${po.supplier}.'
             : 'Waiting for ${po.supplier} to deliver (order ${po.number}).',
       };
+    } else if (cash && s == 'RESOLVED') {
+      delState = BVStepState.done;
+      delDetail = 'Bought with cash and taken into stock.';
+    } else if (cash) {
+      delState = BVStepState.current;
+      delDetail = 'The items are being bought with cash. Stores issues them once they are in stock.';
     } else {
       delState = BVStepState.todo;
     }
@@ -347,5 +357,48 @@ class RequisitionSteps extends ConsumerWidget {
     );
     // Screen readers get the sentence; everyone else sees the circles.
     return Semantics(label: progress.headline, child: ChainStepper(progress.steps));
+  }
+}
+
+extension AdvanceSteps on Advance {
+  List<StepInfo> get steps {
+    if (status == 'CANCELLED') {
+      return const [StepInfo('Agreed', BVStepState.done), StepInfo('Cancelled', BVStepState.rejected)];
+    }
+    // Goods checked by Stores, then signed for by the requester (none for a restock), then acquitted.
+    final sign = needsRequesterSignature;
+    final cur = switch (status) {
+      'AWAITING_PAYMENT' => 1,
+      'ISSUED' => goodsAt == null ? 2 : (stockAddedAt == null ? 3 : (sign ? 4 : 3)),
+      _ => 6,
+    };
+    BVStepState st(int i) => i < cur ? BVStepState.done : (i == cur ? BVStepState.current : BVStepState.todo);
+    return [
+      StepInfo('Agreed', st(0)),
+      StepInfo('Paid out', st(1)),
+      StepInfo(sign ? 'Goods checked' : 'Goods in', st(2)),
+      if (sign) StepInfo('Requester signed', st(3)),
+      StepInfo('Acquitted', st(sign ? 4 : 3)),
+    ];
+  }
+}
+
+extension PettyRequestSteps on PettyRequest {
+  List<StepInfo> get steps {
+    if (status == 'REJECTED') {
+      return const [StepInfo('Requested', BVStepState.done), StepInfo('OD1 / OD2', BVStepState.rejected)];
+    }
+    final cur = switch (status) {
+      'PENDING_OD_APPROVAL' => 1,
+      'APPROVED' => vouchers.where((v) => !v.isClosed).isEmpty ? 2 : 3,
+      _ => 5,
+    };
+    BVStepState st(int i) => i < cur ? BVStepState.done : (i == cur ? BVStepState.current : BVStepState.todo);
+    return [
+      StepInfo('Requested', st(0)),
+      StepInfo('OD1 / OD2', st(1)),
+      StepInfo('Voucher', st(2)),
+      StepInfo('Paid into box', st(3)),
+    ];
   }
 }

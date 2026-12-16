@@ -73,6 +73,15 @@ class _Row {
   bool get overMax => max != null && quantity > max!;
   bool get valid => item != null && quantity >= 0.01 && price >= 0.01 && !overMax;
 
+  /// Shown under a field once something is typed: 0, negatives and non-numbers are refused.
+  static String? amountError(TextEditingController c) {
+    final t = c.text.trim();
+    if (t.isEmpty) return null;
+    final v = double.tryParse(t);
+    if (v == null) return 'Enter a number';
+    return v <= 0 ? 'Must be more than 0' : null;
+  }
+
   void dispose() {
     qtyCtrl.dispose();
     priceCtrl.dispose();
@@ -266,7 +275,16 @@ class _PrFormDialogState extends State<_PrFormDialog> {
               controller: _balance,
               onChanged: (_) => setState(() {}),
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              decoration: const InputDecoration(labelText: 'Left on this budget line (USD) *'),
+              decoration: InputDecoration(
+                labelText: 'Left on this budget line (USD) *',
+                errorText: _balance.text.trim().isEmpty
+                    ? null
+                    : _left == null
+                        ? 'Enter a number'
+                        : _left! < 0
+                            ? 'Cannot be negative. Enter 0 if nothing is left.'
+                            : null,
+              ),
             ),
             const SizedBox(height: 12),
             DropdownButtonFormField<String>(
@@ -291,6 +309,9 @@ class _PrFormDialogState extends State<_PrFormDialog> {
             ],
             const SizedBox(height: 12),
             Text('Estimated total ${money(_total)}', style: const TextStyle(fontWeight: FontWeight.w600)),
+            if (_total <= 0)
+              Text('The total must be more than \$0: enter a quantity and price above 0 for every item.',
+                  style: TextStyle(color: Theme.of(context).colorScheme.error)),
             if (_outside)
               Text('Outside budget: OD1, OD2 and the RA must sign.', style: TextStyle(color: Theme.of(context).colorScheme.error)),
             Text('Signatures: ${[
@@ -360,7 +381,7 @@ class _PrFormDialogState extends State<_PrFormDialog> {
               onChanged: (_) => setState(() {}),
               decoration: InputDecoration(
                 labelText: 'Quantity${r.item == null ? '' : ' (${r.item!.uom})'} *',
-                errorText: r.overMax ? 'At most ${qty(r.max!)}' : null,
+                errorText: _Row.amountError(r.qtyCtrl) ?? (r.overMax ? 'At most ${qty(r.max!)}' : null),
               ),
             ),
           ),
@@ -370,7 +391,7 @@ class _PrFormDialogState extends State<_PrFormDialog> {
               controller: r.priceCtrl,
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
               onChanged: (_) => setState(() {}),
-              decoration: const InputDecoration(labelText: 'Est. unit price (USD) *'),
+              decoration: InputDecoration(labelText: 'Est. unit price (USD) *', errorText: _Row.amountError(r.priceCtrl)),
             ),
           ),
         ]),

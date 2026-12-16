@@ -370,6 +370,54 @@ class Repo {
         'signature': {'image': signature},
         if (remarks.trim().isNotEmpty) 'remarks': remarks.trim(),
       });
+  // Purchase advances (BVC-BOP-FIN-028 s.6)
+  Future<List<Advance>> advances() async => _list(await api.get('/advances'), Advance.fromJson);
+  Future<Advance> advance(int id) async => Advance.fromJson(Map<String, dynamic>.from(await api.get('/advances/$id') as Map));
+  Future<List<Holder>> advanceHolders() async => _list(await api.get('/advances/holders'), Holder.fromJson);
+  Future<void> createAdvance(Map<String, dynamic> body) => api.post('/advances', body: body);
+  Future<void> advanceVoucher(int id, String expenditureType) =>
+      api.post('/advances/$id/voucher', body: {'expenditureType': expenditureType});
+  Future<void> advanceGoods(int id, Map<String, dynamic> body) => api.post('/advances/$id/goods', body: body);
+  /// The person who raised the requisition signs for goods bought with cash (PROC-003 s.3.6).
+  Future<void> signAdvanceGoods(int id, String signature, String remarks) =>
+      api.post('/advances/$id/goods/requester-signature', body: {
+        'signature': {'image': signature},
+        if (remarks.trim().isNotEmpty) 'remarks': remarks.trim(),
+      });
+  Future<void> acquitAdvance(int id, Map<String, dynamic> body) => api.post('/advances/$id/acquit', body: body);
+  Future<void> cancelAdvance(int id, String reason) => api.post('/advances/$id/cancel', body: {'reason': reason});
+
+  // Petty cash (BVC-BOP-FIN-028 s.4)
+  Future<PettySummary> pettyCash() async =>
+      PettySummary.fromJson(Map<String, dynamic>.from(await api.get('/petty-cash') as Map));
+  Future<List<PettySpend>> pettySpends() async => _list(await api.get('/petty-cash/spends'), PettySpend.fromJson);
+  Future<void> recordPettySpend(Map<String, dynamic> body) => api.post('/petty-cash/spends', body: body);
+  Future<void> acquitPettySpend(int id, Map<String, dynamic> body) =>
+      api.post('/petty-cash/spends/$id/acquit', body: body);
+  Future<List<PettyRequest>> pettyRequests() async =>
+      _list(await api.get('/petty-cash/requests'), PettyRequest.fromJson);
+  Future<PettyRequest> pettyRequest(int id) async =>
+      PettyRequest.fromJson(Map<String, dynamic>.from(await api.get('/petty-cash/requests/$id') as Map));
+  Future<void> createPettyRequest(Map<String, dynamic> body) => api.post('/petty-cash/requests', body: body);
+  /// OD1 or OD2 signs FRM-08.
+  Future<void> approvePettyRequest(int id, String signature, String comment) =>
+      api.post('/petty-cash/requests/$id/approve', body: {
+        'signature': {'image': signature},
+        if (comment.trim().isNotEmpty) 'comment': comment.trim(),
+      });
+
+  // Public holidays: not working days for the 2-working-day acquittal rule
+  Future<List<Holiday>> holidays() async => _list(await api.get('/holidays'), Holiday.fromJson);
+  Future<void> addHoliday(DateTime date, String name) => api.post('/holidays', body: {
+        'date': '${date.year.toString().padLeft(4, '0')}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}',
+        'name': name.trim(),
+      });
+  Future<void> deleteHoliday(int id) => api.delete('/holidays/$id');
+  Future<void> rejectPettyRequest(int id, String reason) =>
+      api.post('/petty-cash/requests/$id/reject', body: {'reason': reason});
+  Future<void> pettyRequestVouchers(int id, Map<String, dynamic> body) =>
+      api.post('/petty-cash/requests/$id/vouchers', body: body);
+
   Future<void> grvApprove(int id, String by, String comments) =>
       api.put('/grvs/$id/approve', query: {'operationsManager': by, 'comments': comments});
   Future<void> grvReject(int id, String by, String reason) =>
@@ -422,6 +470,15 @@ final hp4BalancesP = FutureProvider.autoDispose<Map<String, double>>((ref) => re
 final hp4EntriesP = FutureProvider.autoDispose<List<Hp4Entry>>((ref) => ref.watch(repoProvider).hp4Entries());
 final posP = FutureProvider.autoDispose<List<PurchaseOrder>>((ref) => ref.watch(repoProvider).purchaseOrders());
 final grvsP = FutureProvider.autoDispose<List<Grv>>((ref) => ref.watch(repoProvider).grvs());
+final advancesP = FutureProvider.autoDispose<List<Advance>>((ref) => ref.watch(repoProvider).advances());
+final advanceByIdP = FutureProvider.autoDispose.family<Advance, int>((ref, id) => ref.watch(repoProvider).advance(id));
+final holdersP = FutureProvider.autoDispose<List<Holder>>((ref) => ref.watch(repoProvider).advanceHolders());
+final pettyCashP = FutureProvider.autoDispose<PettySummary>((ref) => ref.watch(repoProvider).pettyCash());
+final pettySpendsP = FutureProvider.autoDispose<List<PettySpend>>((ref) => ref.watch(repoProvider).pettySpends());
+final pettyRequestsP = FutureProvider.autoDispose<List<PettyRequest>>((ref) => ref.watch(repoProvider).pettyRequests());
+final holidaysP = FutureProvider.autoDispose<List<Holiday>>((ref) => ref.watch(repoProvider).holidays());
+final pettyRequestByIdP =
+    FutureProvider.autoDispose.family<PettyRequest, int>((ref, id) => ref.watch(repoProvider).pettyRequest(id));
 
 final prByIdP = FutureProvider.autoDispose.family<PurchaseRequest, int>((ref, id) => ref.watch(repoProvider).purchaseRequest(id));
 final poByIdP = FutureProvider.autoDispose.family<PurchaseOrder, int>((ref, id) => ref.watch(repoProvider).purchaseOrder(id));
@@ -440,7 +497,7 @@ void refreshAll(WidgetRef ref) {
   for (final p in [
     departmentsP, categoriesP, itemsP, locationsP, balancesP, movementsP,
     requisitionsP, issuesP, prsP, posP, grvsP, recommendationsP,
-    vouchersP, hp4BalancesP, hp4EntriesP,
+    vouchersP, hp4BalancesP, hp4EntriesP, advancesP, holdersP, pettyCashP, pettySpendsP, pettyRequestsP, holidaysP,
   ]) {
     ref.invalidate(p);
   }
@@ -461,6 +518,8 @@ void refreshAll(WidgetRef ref) {
   ref.invalidate(posByStatusP);
   ref.invalidate(grvsByStatusP);
   ref.invalidate(grvsForOrderP);
+  ref.invalidate(advanceByIdP);
+  ref.invalidate(pettyRequestByIdP);
 }
 
 /// Total on hand per item id (all locations).
