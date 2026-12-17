@@ -9,9 +9,12 @@ import 'package:http/http.dart' as http;
 const kDefaultApiBase = String.fromEnvironment('API_BASE_URL', defaultValue: 'http://localhost:8080');
 
 class ApiException implements Exception {
-  ApiException(this.message, [this.status]);
+  ApiException(this.message, [this.status, this.code]);
   final String message;
   final int? status;
+
+  /// Machine-readable reason from the server, e.g. PASSWORD_EXPIRED or TOO_MANY_DEVICES.
+  final String? code;
   @override
   String toString() => message;
 }
@@ -83,7 +86,8 @@ class ApiClient {
         500 => 'The server returned an error (500).',
         _ => 'Request failed (${r.statusCode}).',
       };
-      throw ApiException(msg, r.statusCode);
+      final code = body is Map && body['code'] != null ? '${body['code']}' : null;
+      throw ApiException(msg, r.statusCode, code);
     }
     return body;
   }

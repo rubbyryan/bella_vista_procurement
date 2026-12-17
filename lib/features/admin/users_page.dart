@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../core/api.dart';
 import '../../core/password_rule.dart';
@@ -204,6 +205,12 @@ class _UsersPageState extends ConsumerState<UsersPage> {
       title: 'Users & roles',
       subtitle: 'Create accounts, assign roles and departments, and deactivate users.',
       actions: [
+        OutlinedButton.icon(
+          style: canvasOutlined(context),
+          onPressed: () => context.go('/app/roles'),
+          icon: const Icon(Icons.badge_rounded),
+          label: const Text('What each role can do'),
+        ),
         RefreshAction(
           watching: [usersP],
           onPressed: () {

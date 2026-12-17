@@ -315,8 +315,15 @@ class Requisition {
     required this.lines,
     this.budgetLine = '',
     this.restock = false,
+    this.priority = 'NORMAL',
+    this.priorityReason = '',
   });
   final String budgetLine;
+  /// NORMAL, HIGH or URGENT. Priority only orders the work; every approval still applies.
+  final String priority;
+  final String priorityReason;
+  bool get urgent => priority == 'URGENT';
+  bool get high => priority == 'HIGH';
   /// A Stores restock requisition, made with a restock purchase request: nothing to issue.
   final bool restock;
   factory Requisition.fromJson(Map<String, dynamic> j) => Requisition(
@@ -337,6 +344,8 @@ class Requisition {
         omDate: _dt(j['operationsManagerApprovalDate']),
         lines: _l(j['items'], ReqLine.fromJson),
         restock: j['restock'] == true,
+        priority: _s(j['priority']).isEmpty ? 'NORMAL' : _s(j['priority']),
+        priorityReason: _s(j['priorityReason']),
       );
   final int id;
   final String number;
@@ -538,7 +547,10 @@ class PurchaseRequest {
     this.outsideBudget = false,
     this.bucket = '',
     this.ledgerLine = '',
+    this.priority = 'NORMAL',
   });
+  /// The requisition's priority (NORMAL, HIGH or URGENT).
+  final String priority;
   factory PurchaseRequest.fromJson(Map<String, dynamic> j) {
     final r = _m(j['requisition']);
     return PurchaseRequest(
@@ -580,6 +592,7 @@ class PurchaseRequest {
       outsideBudget: j['outsideBudget'] == true,
       bucket: _s(j['bucket']),
       ledgerLine: _s(j['ledgerLine']),
+      priority: _s(j['priority']).isEmpty ? 'NORMAL' : _s(j['priority']),
     );
   }
   final String budgetLine;
@@ -1342,4 +1355,165 @@ class PettySummary {
   final bool issued;
   final int unclaimedCount, openCount, overdueCount;
   final PettyRequest? openRequest;
+}
+
+// ---------------------------------------------------------------------------
+// Notifications, audit trail, signed-in devices, management dashboard
+// ---------------------------------------------------------------------------
+class AppNotification {
+  const AppNotification(this.id, this.title, this.body, this.link, this.createdAt, this.readAt);
+  factory AppNotification.fromJson(Map<String, dynamic> j) => AppNotification(
+        _i(j['id']), _s(j['title']), _s(j['body']), _s(j['link']), _dt(j['createdAt']), _dt(j['readAt']));
+  final int id;
+  final String title;
+  final String body;
+  final String link;
+  final DateTime? createdAt;
+  final DateTime? readAt;
+  bool get unread => readAt == null;
+}
+
+class AuditEntry {
+  const AuditEntry({
+    required this.id,
+    required this.at,
+    required this.username,
+    required this.role,
+    required this.action,
+    required this.resource,
+    required this.resourceId,
+    required this.method,
+    required this.path,
+    required this.status,
+    required this.ip,
+    required this.device,
+    required this.detail,
+  });
+  factory AuditEntry.fromJson(Map<String, dynamic> j) => AuditEntry(
+        id: _i(j['id']),
+        at: _dt(j['at']),
+        username: _s(j['username']),
+        role: _s(j['role']),
+        action: _s(j['action']),
+        resource: _s(j['resource']),
+        resourceId: _s(j['resourceId']),
+        method: _s(j['method']),
+        path: _s(j['path']),
+        status: _i(j['status']),
+        ip: _s(j['ip']),
+        device: _s(j['device']),
+        detail: _s(j['detail']),
+      );
+  final int id;
+  final DateTime? at;
+  final String username;
+  final String role;
+  final String action;
+  final String resource;
+  final String resourceId;
+  final String method;
+  final String path;
+  final int status;
+  final String ip;
+  final String device;
+  final String detail;
+  bool get failed => status >= 400;
+}
+
+class AuditResults {
+  const AuditResults(this.entries, this.page, this.pages, this.total);
+  factory AuditResults.fromJson(Map<String, dynamic> j) =>
+      AuditResults(_l(j['entries'], AuditEntry.fromJson), _i(j['page']), _i(j['pages']), _i(j['total']));
+  final List<AuditEntry> entries;
+  final int page;
+  final int pages;
+  final int total;
+}
+
+/// A short name for a browser User-Agent, e.g. "Chrome on Windows".
+String deviceName(String agent) {
+  final d = agent;
+  if (d.trim().isEmpty) return 'Unknown device';
+  var browser = 'Browser';
+  if (d.contains('Edg/')) {
+    browser = 'Edge';
+  } else if (d.contains('OPR/') || d.contains('Opera')) {
+    browser = 'Opera';
+  } else if (d.contains('Chrome/')) {
+    browser = 'Chrome';
+  } else if (d.contains('Firefox/')) {
+    browser = 'Firefox';
+  } else if (d.contains('Safari/')) {
+    browser = 'Safari';
+  } else if (d.toLowerCase().contains('dart')) {
+    browser = 'App';
+  }
+  var os = '';
+  if (d.contains('Android')) {
+    os = 'Android';
+  } else if (d.contains('iPhone') || d.contains('iPad')) {
+    os = 'iPhone/iPad';
+  } else if (d.contains('Windows')) {
+    os = 'Windows';
+  } else if (d.contains('Mac OS')) {
+    os = 'Mac';
+  } else if (d.contains('Linux')) {
+    os = 'Linux';
+  }
+  return os.isEmpty ? browser : '$browser on $os';
+}
+
+class DeviceSession {
+  const DeviceSession(this.id, this.username, this.device, this.ip, this.createdAt, this.lastSeenAt, this.expiresAt,
+      this.current);
+  factory DeviceSession.fromJson(Map<String, dynamic> j) => DeviceSession(_i(j['id']), _s(j['username']),
+      _s(j['device']), _s(j['ip']), _dt(j['createdAt']), _dt(j['lastSeenAt']), _dt(j['expiresAt']), j['current'] == true);
+  final int id;
+  final String username;
+  final String device;
+  final String ip;
+  final DateTime? createdAt;
+  final DateTime? lastSeenAt;
+  final DateTime? expiresAt;
+  final bool current;
+  String get deviceLabel => deviceName(device);
+}
+
+class Compliance {
+  const Compliance(this.kind, this.reference, this.detail, this.link, this.rule);
+  factory Compliance.fromJson(Map<String, dynamic> j) =>
+      Compliance(_s(j['kind']), _s(j['reference']), _s(j['detail']), _s(j['link']), _s(j['rule']));
+  final String kind;
+  final String reference;
+  final String detail;
+  final String link;
+  final String rule;
+
+  static const labels = {
+    'FEWER_THAN_THREE_QUOTATIONS': 'Fewer than three quotations',
+    'QUOTATION_FILE_MISSING': 'Quotation copy missing',
+    'ADVANCE_OVERDUE': 'Advance not acquitted',
+    'PETTY_CASH_OVERDUE': 'Petty cash not acquitted',
+    'ISSUE_NOT_SIGNED': 'Issue note not signed',
+    'SLOW_APPROVAL': 'Waiting over 5 days',
+    'NO_STOCK_LEVELS': 'Item without stock levels',
+  };
+  String get label => labels[kind] ?? kind;
+}
+
+/// GET /reports/management: what moved in the period, what waits now, and BOP exceptions.
+class ManagementSummary {
+  ManagementSummary(this.j);
+  factory ManagementSummary.fromJson(Map<String, dynamic> j) => ManagementSummary(j);
+  final Map<String, dynamic> j;
+
+  Map<String, dynamic> _part(String k) => _m(j[k]) ?? const {};
+  int n(String part, String key) => _i(_part(part)[key]);
+  double v(String part, String key) => _d(_part(part)[key]);
+  DateTime? get from => _dt(j['from']);
+  DateTime? get to => _dt(j['to']);
+  Map<String, int> get exceptionCounts =>
+      {for (final e in (_m(j['exceptionCounts']) ?? const <String, dynamic>{}).entries) e.key: _i(e.value)};
+  int get exceptionTotal => exceptionCounts.values.fold(0, (a, b) => a + b);
+  List<Compliance> get exceptions => _l(j['exceptions'], Compliance.fromJson);
 }

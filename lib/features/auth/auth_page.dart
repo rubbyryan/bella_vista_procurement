@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/api.dart';
+import '../../core/password_rule.dart';
 import '../../core/state.dart';
 import '../../core/user_store.dart';
 import '../../core/widgets.dart';
@@ -24,6 +25,12 @@ class _AuthPageState extends ConsumerState<AuthPage> {
 
   late final _server = TextEditingController(text: ref.read(apiBaseProvider));
 
+  // expired password (administrators): change it here, then sign in with the new one
+  final _changeForm = GlobalKey<FormState>();
+  final _newPw = TextEditingController();
+  final _newPw2 = TextEditingController();
+  bool _mustChange = false;
+
   bool _showPw = false;
   bool _busy = false;
   String? _error;
@@ -32,7 +39,7 @@ class _AuthPageState extends ConsumerState<AuthPage> {
 
   @override
   void dispose() {
-    for (final c in [_username, _pw, _server]) {
+    for (final c in [_username, _pw, _server, _newPw, _newPw2]) {
       c.dispose();
     }
     super.dispose();
@@ -44,7 +51,8 @@ class _AuthPageState extends ConsumerState<AuthPage> {
 
   // ------------------------------------------------------------ sign in
   Future<void> _signIn() async {
-    if (_busy || !_loginForm.currentState!.validate()) return;
+    // After an expired password is changed the sign-in form is not on screen yet, so skip validation then.
+    if (_busy || _loginForm.currentState?.validate() == false) return;
     setState(() {
       _busy = true;
       _error = null;
@@ -72,13 +80,20 @@ class _AuthPageState extends ConsumerState<AuthPage> {
         token: token,
         expiresInSeconds: expires,
         department: _str(j['department']),
+        passwordExpiresInDays: j['passwordExpiresInDays'] is num ? (j['passwordExpiresInDays'] as num).toInt() : null,
       );
       if (!mounted) return;
       context.go('/app/dashboard');
     } on ApiException catch (e) {
       if (!mounted) return;
       setState(() {
+        if (e.code == 'PASSWORD_EXPIRED') {
+          _mustChange = true;
+          _error = null;
+          return;
+        }
         _error = switch (e.status) {
+          _ when e.code == 'TOO_MANY_DEVICES' => e.message,
           401 => 'Incorrect username or password.',
           403 => 'This account is not active, or it is locked. Ask the System Administrator.',
           _ => e.message,
@@ -88,6 +103,88 @@ class _AuthPageState extends ConsumerState<AuthPage> {
       if (mounted) setState(() => _busy = false);
     }
   }
+
+  // ------------------------------------------------ expired password
+  Future<void> _changeExpired() async {
+    if (_busy || !_changeForm.currentState!.validate()) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await ApiClient(_server.text.trim()).post('/api/auth/change-password', body: {
+        'username': _username.text.trim(),
+        'currentPassword': _pw.text,
+        'newPassword': _newPw.text,
+      });
+      _pw.text = _newPw.text;
+      _newPw.clear();
+      _newPw2.clear();
+      setState(() {
+        _mustChange = false;
+        _busy = false;
+      });
+      await _signIn();
+    } on ApiException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Widget _changeExpiredForm(BuildContext c, ThemeData t) => Form(
+        key: _changeForm,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('Change your password', style: t.textTheme.headlineMedium),
+          const SizedBox(height: 4),
+          Text('Administrator passwords must be changed every 60 days. Choose a new password for '
+              '${_username.text.trim()} to continue.'),
+          const SizedBox(height: 16),
+          TextFormField(
+            controller: _newPw,
+            obscureText: !_showPw,
+            enabled: !_busy,
+            decoration: InputDecoration(
+              labelText: 'New password',
+              helperText: kPasswordRule,
+              helperMaxLines: 2,
+              prefixIcon: const Icon(Icons.lock_reset_rounded),
+              suffixIcon: _pwToggle(),
+            ),
+            validator: (v) {
+              final p = passwordProblem(v ?? '');
+              if (p != null) return p;
+              if (v == _pw.text) return 'Choose a password different from the old one.';
+              return null;
+            },
+          ),
+          const SizedBox(height: 12),
+          TextFormField(
+            controller: _newPw2,
+            obscureText: !_showPw,
+            enabled: !_busy,
+            decoration: const InputDecoration(labelText: 'Type the new password again', prefixIcon: Icon(Icons.lock_outline_rounded)),
+            validator: (v) => v != _newPw.text ? 'The two passwords are different.' : null,
+            onFieldSubmitted: (_) => _changeExpired(),
+          ),
+          if (_error != null) ...[
+            const SizedBox(height: 12),
+            Text(_error!, style: TextStyle(color: t.colorScheme.error)),
+          ],
+          const SizedBox(height: 16),
+          Wrap(spacing: 12, runSpacing: 8, children: [
+            FilledButton(
+              style: ctaStyle(c),
+              onPressed: _busy ? null : _changeExpired,
+              child: Text(_busy ? 'Saving...' : 'Change password and sign in'),
+            ),
+            TextButton(
+              onPressed: _busy ? null : () => setState(() => _mustChange = false),
+              child: const Text('Back'),
+            ),
+          ]),
+        ]),
+      );
 
   // ------------------------------------------------------ server address
   Future<void> _testServer() async {
@@ -181,7 +278,7 @@ class _AuthPageState extends ConsumerState<AuthPage> {
                   child: Builder(builder: (c) {
                     final t = Theme.of(c);
                     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      _signInForm(c, t),
+                      if (_mustChange) _changeExpiredForm(c, t) else _signInForm(c, t),
                       const Divider(height: 32),
                       ExpansionTile(
                         tilePadding: EdgeInsets.zero,

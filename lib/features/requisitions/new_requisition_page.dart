@@ -34,6 +34,8 @@ class _NewRequisitionPageState extends ConsumerState<NewRequisitionPage> {
   final _purpose = TextEditingController();
   final _budget = TextEditingController();
   final _diners = TextEditingController();
+  final _priorityReason = TextEditingController();
+  String _priority = 'NORMAL';
   final _lines = <_Line>[_Line()];
   String _dept = 'Science';
   bool _fixedDept = false; // true when the department comes from the user's account
@@ -55,6 +57,7 @@ class _NewRequisitionPageState extends ConsumerState<NewRequisitionPage> {
     _purpose.dispose();
     _budget.dispose();
     _diners.dispose();
+    _priorityReason.dispose();
     for (final l in _lines) {
       l.dispose();
     }
@@ -85,7 +88,14 @@ class _NewRequisitionPageState extends ConsumerState<NewRequisitionPage> {
         : _purpose.text.trim();
     setState(() => _busy = true);
     final ok = await act(context, ref,
-        () => ref.read(repoProvider).createRequisition(department: _dept, officer: me.name, purpose: purpose, budgetLine: _budget.text.trim(), lines: lines),
+        () => ref.read(repoProvider).createRequisition(
+            department: _dept,
+            officer: me.name,
+            purpose: purpose,
+            budgetLine: _budget.text.trim(),
+            lines: lines,
+            priority: _priority,
+            priorityReason: _priority == 'NORMAL' ? '' : _priorityReason.text),
         'Requisition sent to the Stores Controller.');
     if (!mounted) return;
     setState(() => _busy = false);
@@ -184,6 +194,36 @@ class _NewRequisitionPageState extends ConsumerState<NewRequisitionPage> {
                           decoration: const InputDecoration(labelText: 'Purpose', hintText: 'Why is this needed?'),
                           validator: (v) => (v == null || v.trim().length < 5) ? 'Please explain the need.' : null,
                         ),
+                        const SizedBox(height: 4),
+                        Text('How soon is it needed?', style: Theme.of(context).textTheme.labelLarge),
+                        const SizedBox(height: 8),
+                        SegmentedButton<String>(
+                          segments: const [
+                            ButtonSegment(value: 'NORMAL', label: Text('Normal')),
+                            ButtonSegment(value: 'HIGH', label: Text('High')),
+                            ButtonSegment(value: 'URGENT', label: Text('Urgent'), icon: Icon(Icons.priority_high_rounded)),
+                          ],
+                          selected: {_priority},
+                          onSelectionChanged: (s) => setState(() => _priority = s.first),
+                        ),
+                        const SizedBox(height: 6),
+                        const Text('Urgent requisitions go to the top of every queue but still need every approval. '
+                            'Plan critical items two weeks ahead (PROC-003 s.3.1).'),
+                        if (_priority != 'NORMAL') ...[
+                          const SizedBox(height: 12),
+                          TextFormField(
+                            controller: _priorityReason,
+                            maxLength: 500,
+                            decoration: InputDecoration(
+                              labelText: 'Why is it ${_priority == 'URGENT' ? 'urgent' : 'high priority'}?',
+                              hintText: 'e.g. Gas ran out; exams start Monday',
+                              counterText: '',
+                            ),
+                            validator: (v) =>
+                                (v == null || v.trim().length < 10) ? 'Give the reason (at least 10 characters).' : null,
+                          ),
+                        ],
+                        const SizedBox(height: 4),
                         SwitchListTile(
                           contentPadding: EdgeInsets.zero,
                           title: const Text('Kitchen / dining requisition'),

@@ -28,14 +28,6 @@ class AdminDashboard extends ConsumerWidget {
     PageBody wrap(List<Widget> children) => PageBody(
       title: '${me.roleTitle} Dashboard',
       subtitle: '${_greeting()}, ${me.name.split(' ').first}',
-      actions: [
-        OutlinedButton.icon(
-          style: canvasOutlined(context),
-          onPressed: () => ref.invalidate(usersP),
-          icon: const Icon(Icons.refresh_rounded),
-          label: const Text('Refresh'),
-        ),
-      ],
       children: children,
     );
 

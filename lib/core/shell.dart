@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -34,6 +36,10 @@ const _catalogue = NavItem('/app/items', 'Catalogue', Icons.menu_book_rounded); 
 const _usr = NavItem('/app/users', 'Users', Icons.group_rounded);
 const _hol = NavItem('/app/holidays', 'Holidays', Icons.event_busy_rounded);
 const _set = NavItem('/app/settings', 'Settings', Icons.settings_rounded);
+const _mgmt = NavItem('/app/management', 'Management', Icons.query_stats_rounded);
+const _audit = NavItem('/app/audit', 'Audit trail', Icons.history_rounded);
+const _sess = NavItem('/app/sessions', 'Devices', Icons.devices_rounded);
+const _roles = NavItem('/app/roles', 'Roles', Icons.badge_rounded);
 
 /// Every page except user administration.
 const _everything = [_dash, _req, _pur, _pay, _adv, _del, _stock, _bal, _use, _iss, _cat, _dep, _cats, _items, _locs, _set];
@@ -47,12 +53,15 @@ const _withPettyCash = [_dash, _req, _pur, _pay, _adv, _petty, _del, _stock, _ba
 List<NavItem> navFor(Role r) => switch (r) {
   Role.requester => const [_dash, _req, _adv, _cats, _catalogue, _set], // their own advances only
   Role.stores => _everything,
-  Role.head || Role.om || Role.od1 || Role.od2 || Role.ra || Role.hoa => _withPettyCash,
+  // The Operations Manager and Head of Accounts also get the management summary and the audit trail.
+  Role.om || Role.hoa => [..._withPettyCash.where((n) => n != _set), _mgmt, _audit, _set],
+  Role.head || Role.od1 || Role.od2 || Role.ra => _withPettyCash,
   Role.security => const [_dash, _del, _set],
-  Role.admin => const [_dash, _usr, _hol, _set],
+  Role.admin => const [_dash, _mgmt, _usr, _roles, _sess, _hol, _audit, _set],
 };
 
 bool canOpen(Role r, String path) {
+  if (path.startsWith('/app/notifications')) return true; // everyone has a bell
   final nav = navFor(r);
   // Receiving a delivery starts on the purchase order page, so anyone who
   // records deliveries (e.g. Security) may open a purchase order.
@@ -124,6 +133,7 @@ class AppShell extends ConsumerWidget {
         Flexible(child: Text(w < 420 ? 'Procurement' : 'Bella Vista Procurement', overflow: TextOverflow.ellipsis)),
       ]),
       actions: [
+        const _Bell(),
         IconButton(
           tooltip: 'Refresh data',
           onPressed: () {
@@ -136,12 +146,12 @@ class AppShell extends ConsumerWidget {
           tooltip: me.name,
           onSelected: (v) {
             if (v == 'settings') context.go('/app/settings');
-            if (v == 'out') ref.read(sessionProvider.notifier).logout();
+            if (v == 'out') ref.read(sessionProvider.notifier).signOut();
           },
           itemBuilder: (_) => [
             PopupMenuItem(enabled: false, child: Text('${me.name}\n${me.roleTitle}')),
             const PopupMenuItem(value: 'settings', child: Text('Settings')),
-            const PopupMenuItem(value: 'out', child: Text('Switch user')),
+            const PopupMenuItem(value: 'out', child: Text('Sign out')),
           ],
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -270,8 +280,8 @@ class AppShell extends ConsumerWidget {
             ),
             ListTile(
               leading: const Icon(Icons.logout_rounded, color: Colors.white),
-              title: const Text('Switch user', style: TextStyle(color: Colors.white)),
-              onTap: () => ref.read(sessionProvider.notifier).logout(),
+              title: const Text('Sign out', style: TextStyle(color: Colors.white)),
+              onTap: () => ref.read(sessionProvider.notifier).signOut(),
             ),
           ]),
         ),
@@ -284,7 +294,15 @@ class AppShell extends ConsumerWidget {
     return Scaffold(
       appBar: appBar,
       drawer: drawer,
-      body: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [nav, Expanded(child: child)]),
+      body: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        nav,
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            if (me.passwordDaysLeft != null && me.passwordDaysLeft! <= 7) _PasswordBanner(me.passwordDaysLeft!),
+            Expanded(child: child),
+          ]),
+        ),
+      ]),
       bottomNavigationBar: isPhone
           ? Builder(
               builder: (c) => NavigationBar(
@@ -304,6 +322,75 @@ class AppShell extends ConsumerWidget {
               ),
             )
           : null,
+    );
+  }
+}
+
+/// Notification bell with the unread count, checked every minute.
+class _Bell extends ConsumerStatefulWidget {
+  const _Bell();
+  @override
+  ConsumerState<_Bell> createState() => _BellState();
+}
+
+class _BellState extends ConsumerState<_Bell> {
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer.periodic(const Duration(seconds: 60), (_) {
+      if (mounted) ref.invalidate(unreadP);
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final n = ref.watch(unreadP).valueOrNull ?? 0;
+    return IconButton(
+      tooltip: n == 0 ? 'Notifications' : '$n unread notification${n == 1 ? '' : 's'}',
+      onPressed: () {
+        ref.invalidate(notificationsP);
+        context.go('/app/notifications');
+      },
+      icon: Badge(
+        isLabelVisible: n > 0,
+        label: Text(n > 99 ? '99+' : '$n'),
+        child: Icon(n > 0 ? Icons.notifications_active_rounded : Icons.notifications_none_rounded),
+      ),
+    );
+  }
+}
+
+/// Shown to administrators in the last week before their password expires.
+class _PasswordBanner extends StatelessWidget {
+  const _PasswordBanner(this.days);
+  final int days;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    final when = days <= 0 ? 'today' : 'in $days day${days == 1 ? '' : 's'}';
+    return Material(
+      color: t.colorScheme.errorContainer,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        child: Row(children: [
+          Icon(Icons.lock_clock_rounded, color: t.colorScheme.onErrorContainer),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text('Your password expires $when. Change it now to avoid being locked out at sign-in.',
+                style: TextStyle(color: t.colorScheme.onErrorContainer)),
+          ),
+          TextButton(onPressed: () => context.go('/app/settings'), child: const Text('Change password')),
+        ]),
+      ),
     );
   }
 }

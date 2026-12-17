@@ -25,8 +25,14 @@ class _RequisitionsPageState extends ConsumerState<RequisitionsPage> {
         'To issue' => _issue.contains(r.status),
         'Done' => r.status == 'RESOLVED' || r.status == 'CONVERTED_TO_PURCHASE',
         'Rejected' => r.status == 'REJECTED',
+        'Urgent' => r.urgent && _open(r),
         _ => true,
       };
+
+  static bool _open(Requisition r) => _pending.contains(r.status) || _issue.contains(r.status);
+
+  /// Open urgent requisitions first, then open high ones, then newest first.
+  static int _rank(Requisition r) => !_open(r) ? 2 : (r.urgent ? 0 : (r.high ? 1 : 2));
 
   @override
   Widget build(BuildContext context) {
@@ -65,11 +71,14 @@ class _RequisitionsPageState extends ConsumerState<RequisitionsPage> {
             final q = _q.trim().toLowerCase();
             final list = all.where((r) => _match(r, filter)).where((r) =>
                 q.isEmpty || r.number.toLowerCase().contains(q) || r.department.toLowerCase().contains(q) || r.officer.toLowerCase().contains(q)).toList()
-              ..sort((a, b) => b.id.compareTo(a.id));
+              ..sort((a, b) {
+                final p = _rank(a).compareTo(_rank(b));
+                return p != 0 ? p : b.id.compareTo(a.id);
+              });
             return Panel(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                  for (final f in const ['All', 'Pending', 'To issue', 'Done', 'Rejected'])
+                  for (final f in const ['All', 'Urgent', 'Pending', 'To issue', 'Done', 'Rejected'])
                     ChoiceChip(
                       label: Text('$f ${all.where((r) => _match(r, f)).length}'),
                       selected: filter == f,
@@ -98,7 +107,7 @@ class _RequisitionsPageState extends ConsumerState<RequisitionsPage> {
                     if (i > 0) const Divider(height: 1),
                     ListRow(
                       path: '/app/requisitions/${list[i].id}',
-                      ref: list[i].number,
+                      ref: priorityRef(list[i].number, list[i].priority),
                       a: list[i].department,
                       b: '${list[i].summary} | ${list[i].officer}',
                       date: list[i].date,

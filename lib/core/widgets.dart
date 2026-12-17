@@ -973,3 +973,23 @@ Future<List<String>?> askFields(
     }),
   );
 }
+
+
+/// "REQ-0012 · Urgent" for list rows; the number alone for normal priority.
+String priorityRef(String number, String priority) => switch (priority) {
+      'URGENT' => '$number · Urgent',
+      'HIGH' => '$number · High',
+      _ => number,
+    };
+
+/// A chip for High and Urgent requisitions (nothing for Normal).
+class PriorityChip extends StatelessWidget {
+  const PriorityChip(this.priority, {super.key});
+  final String priority;
+  @override
+  Widget build(BuildContext context) => switch (priority) {
+        'URGENT' => const StatusChip('Urgent', StatusKind.danger),
+        'HIGH' => const StatusChip('High priority', StatusKind.pending),
+        _ => const SizedBox.shrink(),
+      };
+}

@@ -12,6 +12,11 @@ import '../features/admin/locations_page.dart';
 import '../features/admin/holidays_page.dart';
 import '../features/admin/users_page.dart';
 import '../features/admin/settings_page.dart';
+import '../features/admin/sessions_page.dart';
+import '../features/audit/audit_page.dart';
+import '../features/dashboard/management_page.dart';
+import '../features/notifications/notifications_page.dart';
+import '../features/roles/roles_page.dart';
 import '../features/auth/auth_page.dart';
 import '../features/cash/advance_detail_page.dart';
 import '../features/cash/advances_page.dart';
@@ -108,6 +113,11 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(path: '/app/users', builder: (_, __) => const UsersPage()),
           GoRoute(path: '/app/holidays', builder: (_, __) => const HolidaysPage()),
           GoRoute(path: '/app/settings', builder: (_, __) => const SettingsPage()),
+          GoRoute(path: '/app/notifications', builder: (_, __) => const NotificationsPage()),
+          GoRoute(path: '/app/audit', builder: (_, __) => const AuditPage()),
+          GoRoute(path: '/app/management', builder: (_, __) => const ManagementPage()),
+          GoRoute(path: '/app/sessions', builder: (_, __) => const SessionsPage()),
+          GoRoute(path: '/app/roles', builder: (_, __) => const RolesPage()),
         ],
       ),
     ],

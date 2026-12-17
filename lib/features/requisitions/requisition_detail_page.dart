@@ -106,7 +106,13 @@ class _RequisitionDetailPageState extends ConsumerState<RequisitionDetailPage> {
           Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
             Text(r.number, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 18)),
             if (r.restock) const StatusChip('Stores restock', StatusKind.neutral) else StatePill(r.status),
+            PriorityChip(r.priority),
           ]),
+          if (r.priority != 'NORMAL' && r.priorityReason.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text('${r.urgent ? 'Urgent' : 'High priority'}: ${r.priorityReason}',
+                style: TextStyle(color: r.urgent ? Theme.of(context).colorScheme.error : null)),
+          ],
           if (r.restock) ...[
             const SizedBox(height: 8),
             Text('Raised by Stores with a restock purchase request${pr == null ? '' : ' (${pr.number})'}. '

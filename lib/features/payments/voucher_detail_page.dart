@@ -9,7 +9,8 @@ import '../../core/state.dart';
 import '../../core/widgets.dart';
 import 'pay_dialog.dart';
 
-/// Payment voucher: HOA raises > OM authorises > OD1 + OD2 co-sign above USD 300 > HOA pays from HP4.
+/// Payment voucher: HOA raises > OM authorises > OD1 + OD2 co-sign above USD 300 > RA above USD 1,000 or
+/// outside budget > HOA pays from HP4.
 class VoucherDetailPage extends ConsumerStatefulWidget {
   const VoucherDetailPage({super.key, required this.id});
   final int id;

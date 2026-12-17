@@ -75,7 +75,16 @@ class _PurchasesPageState extends ConsumerState<PurchasesPage> {
             value: ref.watch(prsP),
             onRetry: () => ref.invalidate(prsP),
             builder: (list) {
-              final l = [...list]..sort((a, b) => b.id.compareTo(a.id));
+              // Urgent and high-priority requests still being worked on come first.
+              int rank(PurchaseRequest p) {
+                const done = ['CONVERTED_TO_PO', 'CONVERTED_TO_ADVANCE', 'REJECTED', 'CANCELLED'];
+                if (done.contains(p.status)) return 2;
+                return p.priority == 'URGENT' ? 0 : (p.priority == 'HIGH' ? 1 : 2);
+              }
+              final l = [...list]..sort((a, b) {
+                  final r = rank(a).compareTo(rank(b));
+                  return r != 0 ? r : b.id.compareTo(a.id);
+                });
               return Panel(
                 child: Column(children: [
                   const RowHeader(['Reference', 'Requisition', 'Items', 'Value', 'Date', 'Status']),
@@ -85,7 +94,7 @@ class _PurchasesPageState extends ConsumerState<PurchasesPage> {
                     if (i > 0) const Divider(height: 1),
                     ListRow(
                       path: '/app/purchase-requests/${l[i].id}',
-                      ref: l[i].number,
+                      ref: priorityRef(l[i].number, l[i].priority),
                       a: l[i].requisitionNumber.isEmpty ? 'Restock' : l[i].requisitionNumber,
                       b: l[i].summary,
                       amount: l[i].total,

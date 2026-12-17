@@ -189,6 +189,7 @@ class _PrDetailPageState extends ConsumerState<PrDetailPage> {
           Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
             Text(p.number, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 18)),
             StatePill(p.status),
+            PriorityChip(p.priority),
             if (p.outsideBudget) const StatusChip('Outside budget', StatusKind.danger),
             Text('Total ${money(p.total)}${p.needsRa ? ' (RA must also sign)' : ''}'),
           ]),

@@ -42,14 +42,11 @@ class LandingPage extends StatelessWidget {
             style: t.bodyLarge?.copyWith(color: canvas.withValues(alpha: 0.85))),
         const SizedBox(height: 24),
         Wrap(spacing: 12, runSpacing: 12, children: [
+          // No Register button: accounts are created by the System Administrator (correction 25).
           FilledButton(
               style: ctaStyle(context),
               onPressed: () => context.go('/auth?mode=login'),
               child: const Text('Sign in')),
-          OutlinedButton(
-              style: canvasOutlined(context),
-              onPressed: () => context.go('/auth?mode=register'),
-              child: const Text('Register')),
         ]),
       ],
     );

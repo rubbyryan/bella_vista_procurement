@@ -28,7 +28,8 @@ class _PaymentsPageState extends ConsumerState<PaymentsPage> {
     if (me == null) return const SizedBox();
     return PageBody(
       title: 'Payments',
-      subtitle: 'Head Office Admin matches and raises > OM authorises > OD1 + OD2 co-sign above USD 300 > paid from HP4. '
+      subtitle: 'Head Office Admin matches and raises > OM authorises > OD1 + OD2 co-sign above USD 300 > '
+          'RA signs last above USD 1,000 or outside budget > paid from HP4. '
           'Also pays purchase advances and the petty cash imprest.',
       actions: [
         if (me.role == Role.hoa && _tab == 'hp4')

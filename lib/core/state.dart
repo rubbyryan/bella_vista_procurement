@@ -38,6 +38,7 @@ class Session {
         this.username = '',
         this.roleCode = '',
         this.token = '',
+        this.passwordExpiresOn,
       });
   final String name;
   final Role role; // what the app shows (mapped from the backend role)
@@ -46,6 +47,19 @@ class Session {
   final String username;
   final String roleCode; // backend role, e.g. SUPER_ADMIN, SYSTEM_ADMIN, STOCK_CONTROLLER
   final String token; // JWT sent as a Bearer token
+
+  /// Administrators' passwords expire (60 days); null for other accounts.
+  final DateTime? passwordExpiresOn;
+
+  /// Days left before the password expires, or null when it does not expire.
+  int? get passwordDaysLeft {
+    final e = passwordExpiresOn;
+    if (e == null) return null;
+    final today = DateTime.now();
+    return DateTime(e.year, e.month, e.day).difference(DateTime(today.year, today.month, today.day)).inDays;
+  }
+
+  bool get isAdmin => roleCode == 'SUPER_ADMIN' || roleCode == 'SYSTEM_ADMIN';
 
   /// Name shown in the UI. SUPER_ADMIN and SYSTEM_ADMIN use the same admin screens
   /// but are different roles, so the title tells them apart.
@@ -86,8 +100,11 @@ class SessionNotifier extends Notifier<Session?> {
       username: p.getString('user_username') ?? '',
       roleCode: p.getString('user_role_code') ?? '',
       token: token,
+      passwordExpiresOn: _expiry(p.getInt('pw_expires_on')),
     );
   }
+
+  static DateTime? _expiry(int? ms) => ms == null ? null : DateTime.fromMillisecondsSinceEpoch(ms);
 
   /// Stores the result of POST /api/auth/login.
   void login({
@@ -99,6 +116,7 @@ class SessionNotifier extends Notifier<Session?> {
     required String token,
     required int expiresInSeconds,
     String department = '',
+    int? passwordExpiresInDays,
   }) {
     final p = ref.read(prefsProvider);
     p.setString('user_name', name.trim());
@@ -109,6 +127,12 @@ class SessionNotifier extends Notifier<Session?> {
     p.setInt('user_id', userId);
     p.setString('auth_token', token);
     p.setInt('auth_expires', DateTime.now().millisecondsSinceEpoch + expiresInSeconds * 1000);
+    final pwExpires = passwordExpiresInDays == null ? null : DateTime.now().add(Duration(days: passwordExpiresInDays));
+    if (pwExpires == null) {
+      p.remove('pw_expires_on');
+    } else {
+      p.setInt('pw_expires_on', pwExpires.millisecondsSinceEpoch);
+    }
     state = Session(
       name.trim(),
       role,
@@ -117,7 +141,22 @@ class SessionNotifier extends Notifier<Session?> {
       username: username,
       roleCode: roleCode,
       token: token,
+      passwordExpiresOn: pwExpires,
     );
+  }
+
+  /// Signs this device out on the server too (its token stops working), then locally.
+  /// The device then no longer counts towards the 3-device limit.
+  Future<void> signOut() async {
+    final s = state;
+    if (s != null && s.token.isNotEmpty) {
+      try {
+        await ApiClient(ref.read(apiBaseProvider), token: s.token).post('/api/auth/logout');
+      } catch (_) {
+        // signed out locally anyway; the server token expires on its own
+      }
+    }
+    logout();
   }
 
   void logout() {
@@ -128,6 +167,7 @@ class SessionNotifier extends Notifier<Session?> {
   static void _clear(SharedPreferences p) {
     for (final k in [
       'user_name', 'user_role', 'user_role_code', 'user_dept', 'user_username', 'user_id', 'auth_token', 'auth_expires',
+      'pw_expires_on',
     ]) {
       p.remove(k);
     }
@@ -241,12 +281,16 @@ class Repo {
     required String purpose,
     required String budgetLine,
     required List<({int itemId, int qty, String uom, String description})> lines,
+    String priority = 'NORMAL',
+    String priorityReason = '',
   }) =>
       api.post('/requisitions', body: {
         'requestingDepartment': department,
         'requestingOfficer': officer,
         'purpose': purpose,
         'budgetLine': budgetLine,
+        'priority': priority,
+        if (priorityReason.trim().isNotEmpty) 'priorityReason': priorityReason.trim(),
         'items': [
           for (final l in lines)
             // Backend DTO: ItemRequisitionLineRequest {itemId, quantity, description}.
@@ -442,6 +486,41 @@ class Repo {
   Future<void> pettyRequestVouchers(int id, Map<String, dynamic> body) =>
       api.post('/petty-cash/requests/$id/vouchers', body: body);
 
+  // Notifications (bell)
+  Future<List<AppNotification>> notifications({int limit = 50}) async =>
+      _list(await api.get('/notifications', query: {'limit': '$limit'}), AppNotification.fromJson);
+  Future<int> unreadNotifications() async {
+    final r = await api.get('/notifications/unread-count');
+    return r is Map && r['unread'] is num ? (r['unread'] as num).toInt() : 0;
+  }
+  Future<void> markNotificationRead(int id) => api.post('/notifications/$id/read');
+  Future<void> markAllNotificationsRead() => api.post('/notifications/read-all');
+
+  // Audit trail
+  Future<AuditResults> audit({String? username, String? resource, String? text, DateTime? from, DateTime? to, int page = 0}) async =>
+      AuditResults.fromJson(Map<String, dynamic>.from(await api.get('/audit', query: {
+        'username': username,
+        'resource': resource,
+        'q': text,
+        'from': from == null ? null : isoDate(from),
+        'to': to == null ? null : isoDate(to),
+        'page': '$page',
+        'size': '50',
+      }) as Map));
+
+  // Signed-in devices (3 per account)
+  Future<List<DeviceSession>> mySessions() async => _list(await api.get('/sessions/me'), DeviceSession.fromJson);
+  Future<List<DeviceSession>> allSessions() async => _list(await api.get('/sessions'), DeviceSession.fromJson);
+  Future<void> endSession(int id) => api.delete('/sessions/$id');
+
+  /// Works without a token, so an expired password can be changed on the sign-in page.
+  Future<void> changePassword(String username, String current, String next) => api.post('/api/auth/change-password',
+      body: {'username': username, 'currentPassword': current, 'newPassword': next});
+
+  // Management dashboard (SA, System Admin, OM, HOA)
+  Future<ManagementSummary> management(DateTime from, DateTime to) async => ManagementSummary.fromJson(
+      Map<String, dynamic>.from(await api.get('/reports/management', query: {'from': isoDate(from), 'to': isoDate(to)}) as Map));
+
   Future<void> grvApprove(int id, String by, String comments) =>
       api.put('/grvs/$id/approve', query: {'operationsManager': by, 'comments': comments});
   Future<void> grvReject(int id, String by, String reason) =>
@@ -503,6 +582,14 @@ final pettyRequestsP = FutureProvider.autoDispose<List<PettyRequest>>((ref) => r
 final usageP = FutureProvider.autoDispose.family<UsageReport, (int, int)>(
     (ref, k) => ref.watch(repoProvider).usage(k.$1, k.$2));
 final holidaysP = FutureProvider.autoDispose<List<Holiday>>((ref) => ref.watch(repoProvider).holidays());
+final notificationsP = FutureProvider.autoDispose<List<AppNotification>>((ref) => ref.watch(repoProvider).notifications());
+/// Unread count for the bell; the shell reloads it every minute.
+final unreadP = FutureProvider.autoDispose<int>((ref) => ref.watch(repoProvider).unreadNotifications());
+final mySessionsP = FutureProvider.autoDispose<List<DeviceSession>>((ref) => ref.watch(repoProvider).mySessions());
+final allSessionsP = FutureProvider.autoDispose<List<DeviceSession>>((ref) => ref.watch(repoProvider).allSessions());
+final managementP = FutureProvider.autoDispose.family<ManagementSummary, (DateTime, DateTime)>(
+    (ref, k) => ref.watch(repoProvider).management(k.$1, k.$2));
+
 final pettyRequestByIdP =
     FutureProvider.autoDispose.family<PettyRequest, int>((ref, id) => ref.watch(repoProvider).pettyRequest(id));
 
@@ -524,6 +611,7 @@ void refreshAll(WidgetRef ref) {
     departmentsP, categoriesP, itemsP, locationsP, balancesP, movementsP,
     requisitionsP, issuesP, prsP, posP, grvsP, recommendationsP,
     vouchersP, hp4BalancesP, hp4EntriesP, advancesP, holdersP, pettyCashP, pettySpendsP, pettyRequestsP, holidaysP,
+    notificationsP, unreadP, mySessionsP, allSessionsP,
   ]) {
     ref.invalidate(p);
   }
@@ -546,7 +634,12 @@ void refreshAll(WidgetRef ref) {
   ref.invalidate(grvsForOrderP);
   ref.invalidate(advanceByIdP);
   ref.invalidate(pettyRequestByIdP);
+  ref.invalidate(managementP);
 }
+
+/// yyyy-MM-dd for query parameters.
+String isoDate(DateTime d) =>
+    '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
 /// Total on hand per item id (all locations).
 Map<int, double> onHandByItem(List<Balance> balances) {

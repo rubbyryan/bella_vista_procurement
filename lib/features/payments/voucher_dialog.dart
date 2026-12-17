@@ -123,9 +123,11 @@ class _VoucherDialogState extends State<VoucherDialog> {
             gap,
             TextField(controller: _description, maxLength: 1000, minLines: 1, maxLines: 3, decoration: const InputDecoration(labelText: 'Description', counterText: '')),
             gap,
-            Text(_value > 300
-                ? 'The Operations Manager, OD1 and OD2 must all sign (above USD 300).'
-                : 'Only the Operations Manager signs (USD 300 or less).'),
+            Text(_value > 1000
+                ? 'The Operations Manager, OD1 and OD2, then the RA must sign (above USD 1,000).'
+                : _value > 300
+                    ? 'The Operations Manager, OD1 and OD2 must all sign (above USD 300).'
+                    : 'Only the Operations Manager signs (USD 300 or less), unless the purchase was outside budget.'),
           ]),
         ),
       ),
