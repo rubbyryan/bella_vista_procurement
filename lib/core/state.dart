@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../features/issuing/issue_stock_dialog.dart';
 import 'api.dart';
 import 'models.dart';
 import 'user_store.dart' show roleLabel;
@@ -183,6 +184,7 @@ class Repo {
     required int categoryId,
     required double minLevel,
     required double reorderLevel,
+    required double maxLevel,
   }) =>
       api.post('/items', body: {
         'itemCode': code,
@@ -192,6 +194,13 @@ class Repo {
         'categoryId': categoryId,
         'minimumStockLevel': minLevel,
         'reorderLevel': reorderLevel,
+        'maximumStockLevel': maxLevel,
+      });
+  Future<void> setStockLevels(int itemId, double min, double reorder, double max) =>
+      api.put('/items/$itemId/stock-levels', body: {
+        'minimumStockLevel': min,
+        'reorderLevel': reorder,
+        'maximumStockLevel': max,
       });
 
   // stock
@@ -266,10 +275,9 @@ class Repo {
       Map<String, dynamic>.from(await api.get('/stock-issues/number/${Uri.encodeComponent(number.trim())}') as Map));
   Future<List<StockIssue>> issuesForRequisition(int requisitionId) async =>
       _list(await api.get('/stock-issues/requisition/$requisitionId'), StockIssue.fromJson);
-  Future<void> issueStock(int requisitionId, String issuedBy, String receivedBy, String remarks,
-      List<Map<String, dynamic>> lines) =>
-      api.post('/stock-issues/requisition/$requisitionId',
-          query: {'issuedBy': issuedBy, 'receivedBy': receivedBy, 'remarks': remarks}, body: lines);
+  /// Issues on a signed issue note (FRM-51). The server takes the issuer from the signed-in account.
+  Future<void> issueStock(int requisitionId, IssueSubmission note) =>
+      api.post('/stock-issues/requisition/$requisitionId', body: note.toJson());
 
   // purchase requests
   Future<List<PurchaseRequest>> purchaseRequests() async =>
@@ -311,6 +319,13 @@ class Repo {
       api.post('/purchase-requests/$purchaseRequestId/quotations', body: body);
   Future<void> deleteQuotation(int purchaseRequestId, int id) =>
       api.delete('/purchase-requests/$purchaseRequestId/quotations/$id');
+  /// [data] is the file as base64 (PDF, JPEG or PNG, up to 5 MB).
+  Future<void> attachQuotationFile(int purchaseRequestId, int id, String fileName, String data) =>
+      api.put('/purchase-requests/$purchaseRequestId/quotations/$id/attachment', body: {'fileName': fileName, 'data': data});
+  Future<Uint8List> quotationFile(int purchaseRequestId, int id) =>
+      api.bytes('/purchase-requests/$purchaseRequestId/quotations/$id/attachment');
+  Future<void> removeQuotationFile(int purchaseRequestId, int id) =>
+      api.delete('/purchase-requests/$purchaseRequestId/quotations/$id/attachment');
 
   // payment vouchers (raised and paid by the HOA, signed by OM, OD1 and OD2)
   Future<List<PaymentVoucher>> vouchers() async => _list(await api.get('/payment-vouchers'), PaymentVoucher.fromJson);
@@ -406,6 +421,15 @@ class Repo {
         if (comment.trim().isNotEmpty) 'comment': comment.trim(),
       });
 
+  // Usage report: issued per item in the last [days] days, and what the next [forDays] days need.
+  Future<UsageReport> usage(int days, int forDays) {
+    final to = DateTime.now();
+    final from = to.subtract(Duration(days: days - 1));
+    String d(DateTime x) => '${x.year.toString().padLeft(4, '0')}-${x.month.toString().padLeft(2, '0')}-${x.day.toString().padLeft(2, '0')}';
+    return api.get('/reports/usage', query: {'from': d(from), 'to': d(to), 'forDays': '$forDays'})
+        .then((r) => UsageReport.fromJson(Map<String, dynamic>.from(r as Map)));
+  }
+
   // Public holidays: not working days for the 2-working-day acquittal rule
   Future<List<Holiday>> holidays() async => _list(await api.get('/holidays'), Holiday.fromJson);
   Future<void> addHoliday(DateTime date, String name) => api.post('/holidays', body: {
@@ -476,6 +500,8 @@ final holdersP = FutureProvider.autoDispose<List<Holder>>((ref) => ref.watch(rep
 final pettyCashP = FutureProvider.autoDispose<PettySummary>((ref) => ref.watch(repoProvider).pettyCash());
 final pettySpendsP = FutureProvider.autoDispose<List<PettySpend>>((ref) => ref.watch(repoProvider).pettySpends());
 final pettyRequestsP = FutureProvider.autoDispose<List<PettyRequest>>((ref) => ref.watch(repoProvider).pettyRequests());
+final usageP = FutureProvider.autoDispose.family<UsageReport, (int, int)>(
+    (ref, k) => ref.watch(repoProvider).usage(k.$1, k.$2));
 final holidaysP = FutureProvider.autoDispose<List<Holiday>>((ref) => ref.watch(repoProvider).holidays());
 final pettyRequestByIdP =
     FutureProvider.autoDispose.family<PettyRequest, int>((ref, id) => ref.watch(repoProvider).pettyRequest(id));

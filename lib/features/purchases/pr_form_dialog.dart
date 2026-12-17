@@ -315,12 +315,12 @@ class _PrFormDialogState extends State<_PrFormDialog> {
             if (_outside)
               Text('Outside budget: OD1, OD2 and the RA must sign.', style: TextStyle(color: Theme.of(context).colorScheme.error)),
             Text('Signatures: ${[
-              if (!_linked) 'Headmaster',
+              'Headmaster', // every request (PROC-003 s.7)
               'OM',
               if (_outside || _total > 300) ...['OD1', 'OD2'],
               if (_outside || _total > 1000) 'RA',
             ].join(' > ')}'),
-            Text(_total >= 500 ? 'Three written quotations are needed before the order.' : 'One quotation is needed before the order.'),
+            Text(_total >= 500 ? 'Three written quotations are needed before the order.' : 'No quotation is needed below USD 500.'),
           ]),
         ),
       ),

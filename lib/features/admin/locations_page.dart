@@ -58,11 +58,7 @@ class _LocationsPageState extends ConsumerState<LocationsPage> with SingleTicker
           ? 'Places where stock is kept. Locations can be edited or deactivated, never deleted.'
           : 'Stock locations (view only).',
       actions: [
-        IconButton(
-          tooltip: 'Reload',
-          onPressed: () => refreshAll(ref),
-          icon: const Icon(Icons.refresh_rounded),
-        ),
+        RefreshAction(watching: [locationsP], onPressed: () => refreshAll(ref)),
       ],
       children: [
         Panel(

@@ -57,11 +57,7 @@ class _DepartmentsPageState extends ConsumerState<DepartmentsPage> with SingleTi
           ? 'Item departments group categories and items. Departments can be edited but never deleted.'
           : 'Item departments (view only).',
       actions: [
-        IconButton(
-          tooltip: 'Reload',
-          onPressed: () => ref.invalidate(departmentsP),
-          icon: const Icon(Icons.refresh_rounded),
-        ),
+        RefreshAction(watching: [departmentsP], onPressed: () => ref.invalidate(departmentsP)),
       ],
       children: [
         Panel(

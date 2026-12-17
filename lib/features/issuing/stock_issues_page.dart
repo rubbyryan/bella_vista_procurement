@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/models.dart';
+import '../../core/signatures.dart';
 import '../../core/state.dart';
 import '../../core/theme/bv_theme.dart';
 import '../../core/widgets.dart';
@@ -120,7 +121,7 @@ class _RequisitionsTabState extends ConsumerState<_RequisitionsTab> {
       }
       final res = await showIssueStockDialog(context, requisition: r, issuedByLine: issued, balances: balances);
       if (res == null || !mounted) return;
-      await act(context, ref, () => repo.issueStock(r.id, me.name, res.receivedBy, res.remarks, res.lines),
+      await act(context, ref, () => repo.issueStock(r.id, res),
           'Stock issued against ${r.number}.');
     } catch (e) {
       if (mounted) snack(context, '$e');
@@ -419,6 +420,30 @@ class _NotesTabState extends ConsumerState<_NotesTab> {
                   Text('Received by: ${i.receivedBy}'),
                   if (i.date != null) Text('Date: ${stamp(i.date!)}'),
                   if (i.remarks.isNotEmpty) Text('Remarks: ${i.remarks}'),
+                  if (i.storesSignatureId != null || i.recipientSignatureId != null) ...[
+                    const SizedBox(height: 12),
+                    Wrap(spacing: 20, runSpacing: 12, children: [
+                      if (i.storesSignatureId != null)
+                        Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          const Text('Issued by (Stores)', style: TextStyle(fontWeight: FontWeight.w600)),
+                          SignatureImage(i.storesSignatureId!, i.issuedBy),
+                        ]),
+                      if (i.recipientSignatureId != null)
+                        Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          const Text('Received by', style: TextStyle(fontWeight: FontWeight.w600)),
+                          SignatureImage(i.recipientSignatureId!, i.receivedBy),
+                        ]),
+                      if (i.witnessSignatureId != null)
+                        Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          const Text('Witness', style: TextStyle(fontWeight: FontWeight.w600)),
+                          SignatureImage(i.witnessSignatureId!, i.witnessName),
+                        ]),
+                    ]),
+                  ] else
+                    const Padding(
+                      padding: EdgeInsets.only(top: 8),
+                      child: Text('Issued before signed issue notes: no signatures.'),
+                    ),
                   const Divider(height: 24),
                   for (final l in i.lines)
                     Padding(

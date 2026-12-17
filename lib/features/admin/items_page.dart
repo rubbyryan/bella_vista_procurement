@@ -7,6 +7,7 @@ import '../../core/models.dart';
 import '../../core/state.dart';
 import '../../core/theme/bv_theme.dart';
 import '../../core/widgets.dart';
+import 'stock_levels_dialog.dart';
 
 /// Stock item catalogue.
 ///
@@ -84,7 +85,7 @@ StatusChip _statusChip(bool active) =>
 // ---------------------------------------------------------------------------
 // Tab 1: lazy list
 // ---------------------------------------------------------------------------
-enum _Filter { all, active, inactive }
+enum _Filter { all, active, inactive, noLevels }
 
 class _ListTab extends ConsumerStatefulWidget {
   const _ListTab();
@@ -194,6 +195,7 @@ class _ListTabState extends ConsumerState<_ListTab> {
               _Filter.all => 'All',
               _Filter.active => 'Active',
               _Filter.inactive => 'Inactive',
+              _Filter.noLevels => 'Levels not set',
             }),
             selected: _filter == f,
             onSelected: (_) => setState(() {
@@ -211,6 +213,7 @@ class _ListTabState extends ConsumerState<_ListTab> {
           final list = all.where((i) {
             if (_filter == _Filter.active && !i.active) return false;
             if (_filter == _Filter.inactive && i.active) return false;
+            if (_filter == _Filter.noLevels && i.levelsSet) return false;
             return q.isEmpty ||
                 i.code.toLowerCase().contains(q) ||
                 i.name.toLowerCase().contains(q) ||
@@ -229,7 +232,18 @@ class _ListTabState extends ConsumerState<_ListTab> {
           final shown = math.min(_shown, list.length);
           final hasMore = shown < list.length;
 
+          final missing = all.where((i) => i.active && !i.levelsSet).length;
+          final canSet = ref.read(sessionProvider)?.role == Role.stores;
           return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            if (missing > 0)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Text(
+                  '$missing active item${missing == 1 ? '' : 's'} still need minimum, reorder and maximum levels. '
+                  'Choose "Levels not set" to see them.',
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              ),
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 4),
               child: Text('Showing $shown of ${list.length} items', style: Theme.of(context).textTheme.labelMedium),
@@ -257,10 +271,19 @@ class _ListTabState extends ConsumerState<_ListTab> {
                       title: Text(i.name),
                       subtitle: Text(
                         '${i.code} | ${i.departmentName} > ${i.categoryName} | ${i.uom}\n'
-                        'Min ${qty(i.minLevel)} | Reorder ${qty(i.reorderLevel)}',
+                        '${i.levelsSet ? 'Min ${qty(i.minLevel)} | Reorder ${qty(i.reorderLevel)} | Max ${qty(i.maxLevel)}' : 'Stock levels not set'}',
                       ),
                       isThreeLine: true,
-                      trailing: _statusChip(i.active),
+                      trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                        if (canSet)
+                          IconButton(
+                            tooltip: i.levelsSet ? 'Change stock levels' : 'Set stock levels',
+                            color: i.levelsSet ? null : Theme.of(ctx).colorScheme.error,
+                            onPressed: () => showStockLevelsDialog(ctx, ref, i),
+                            icon: const Icon(Icons.tune_rounded),
+                          ),
+                        _statusChip(i.active),
+                      ]),
                     ),
                   ]);
                 },
@@ -297,7 +320,9 @@ class _ListTabState extends ConsumerState<_ListTab> {
                   Text('Code: ${i.code}'),
                   Text('${i.departmentName} > ${i.categoryName}'),
                   Text('Unit of measure: ${i.uom}'),
-                  Text('Minimum stock: ${qty(i.minLevel)} | Reorder level: ${qty(i.reorderLevel)}'),
+                  Text(i.levelsSet
+                      ? 'Minimum ${qty(i.minLevel)} | Reorder ${qty(i.reorderLevel)} | Maximum ${qty(i.maxLevel)}'
+                      : 'Stock levels not set'),
                   const SizedBox(height: 8),
                   Text(i.description.isEmpty ? 'No description' : i.description),
                   const SizedBox(height: 12),
@@ -338,13 +363,14 @@ class _AddTabState extends ConsumerState<_AddTab> {
   final _uom = TextEditingController();
   final _min = TextEditingController(text: '0');
   final _reorder = TextEditingController(text: '0');
+  final _max = TextEditingController(text: '0');
   int? _deptId;
   int? _catId;
   bool _busy = false;
 
   @override
   void dispose() {
-    for (final c in [_code, _name, _desc, _uom, _min, _reorder]) {
+    for (final c in [_code, _name, _desc, _uom, _min, _reorder, _max]) {
       c.dispose();
     }
     super.dispose();
@@ -361,7 +387,7 @@ class _AddTabState extends ConsumerState<_AddTab> {
   String? _levelRule(String? v) {
     final n = double.tryParse((v ?? '').trim());
     if (n == null) return 'Enter a number';
-    if (n < 0) return 'Cannot be negative';
+    if (n <= 0) return 'Must be more than 0';
     return null;
   }
 
@@ -370,6 +396,14 @@ class _AddTabState extends ConsumerState<_AddTab> {
     if (base != null) return base;
     final min = double.tryParse(_min.text.trim()) ?? 0;
     if (double.parse(v!.trim()) < min) return 'Cannot be lower than the minimum stock level';
+    return null;
+  }
+
+  String? _maxRule(String? v) {
+    final base = _levelRule(v);
+    if (base != null) return base;
+    final reorder = double.tryParse(_reorder.text.trim()) ?? 0;
+    if (double.parse(v!.trim()) < reorder) return 'Cannot be lower than the reorder level';
     return null;
   }
 
@@ -387,6 +421,7 @@ class _AddTabState extends ConsumerState<_AddTab> {
             categoryId: _catId!,
             minLevel: double.parse(_min.text.trim()),
             reorderLevel: double.parse(_reorder.text.trim()),
+            maxLevel: double.parse(_max.text.trim()),
           ),
       'Item registered.',
     );
@@ -398,6 +433,7 @@ class _AddTabState extends ConsumerState<_AddTab> {
       }
       _min.text = '0';
       _reorder.text = '0';
+      _max.text = '0';
       widget.onAdded();
     }
   }
@@ -489,6 +525,15 @@ class _AddTabState extends ConsumerState<_AddTab> {
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 decoration: const InputDecoration(labelText: 'Reorder level *'),
                 validator: _reorderRule,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: TextFormField(
+                controller: _max,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(labelText: 'Maximum level *'),
+                validator: _maxRule,
               ),
             ),
           ]),

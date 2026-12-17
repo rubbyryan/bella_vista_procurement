@@ -113,7 +113,7 @@ class _PurchasesPageState extends ConsumerState<PurchasesPage> {
                       path: '/app/purchase-orders/${l[i].id}',
                       ref: l[i].number,
                       a: l[i].supplier,
-                      b: l[i].prNumber,
+                      b: l[i].reqNumber.isEmpty ? l[i].prNumber : '${l[i].prNumber} | ${l[i].reqNumber}',
                       amount: l[i].total,
                       date: l[i].orderDate,
                       chip: StatePill(l[i].status),

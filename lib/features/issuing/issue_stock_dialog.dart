@@ -1,15 +1,33 @@
 import 'package:flutter/material.dart';
 
 import '../../core/models.dart';
+import '../../core/signatures.dart';
 
-/// What the Stores Controller entered in the issue dialog.
+/// What the Stores Controller entered in the issue dialog: the issue note (FRM-51, PROC-003 s.5),
+/// signed by the Stores Controller and countersigned by the recipient, with an optional witness.
 class IssueSubmission {
-  IssueSubmission(this.receivedBy, this.remarks, this.lines);
+  IssueSubmission(this.receivedBy, this.remarks, this.lines,
+      {required this.storesSignature, required this.recipientSignature, this.witnessName = '', this.witnessSignature});
   final String receivedBy;
   final String remarks;
 
-  /// Body for POST /stock-issues/requisition/{id}.
+  /// Lines for POST /stock-issues/requisition/{id}.
   final List<Map<String, dynamic>> lines;
+
+  /// PNG data URLs from the signature pads.
+  final String storesSignature, recipientSignature;
+  final String witnessName;
+  final String? witnessSignature;
+
+  Map<String, dynamic> toJson() => {
+        'lines': lines,
+        'receivedBy': receivedBy,
+        if (remarks.isNotEmpty) 'remarks': remarks,
+        'storesSignature': {'image': storesSignature},
+        'recipientSignature': {'image': recipientSignature},
+        if (witnessSignature != null) 'witnessName': witnessName,
+        if (witnessSignature != null) 'witnessSignature': {'image': witnessSignature},
+      };
 }
 
 /// How much of a requisition line is still owed: what Stores recommended
@@ -64,6 +82,11 @@ class _IssueDialogState extends State<_IssueDialog> {
   late final List<_Row> _rows;
   final _received = TextEditingController();
   final _remarks = TextEditingController();
+  final _witness = TextEditingController();
+  final _storesPad = GlobalKey<SignatureFieldState>();
+  final _recipientPad = GlobalKey<SignatureFieldState>();
+  final _witnessPad = GlobalKey<SignatureFieldState>();
+  bool _storesSigned = false, _recipientSigned = false, _withWitness = false, _witnessSigned = false, _busy = false;
 
   @override
   void initState() {
@@ -90,6 +113,7 @@ class _IssueDialogState extends State<_IssueDialog> {
     }
     _received.dispose();
     _remarks.dispose();
+    _witness.dispose();
     super.dispose();
   }
 
@@ -110,17 +134,33 @@ class _IssueDialogState extends State<_IssueDialog> {
   double _entered(_Row r) => double.tryParse(r.qty.text.trim()) ?? 0;
 
   bool get _valid =>
+      !_busy &&
       _received.text.trim().isNotEmpty &&
       _rows.any((r) => _entered(r) > 0) &&
-      _rows.every((r) => _error(r) == null);
+      _rows.every((r) => _error(r) == null) &&
+      _storesSigned &&
+      _recipientSigned &&
+      (!_withWitness || (_witness.text.trim().isNotEmpty && _witnessSigned));
 
-  void _submit() {
+  Future<void> _submit() async {
+    setState(() => _busy = true);
     final lines = <Map<String, dynamic>>[
       for (final r in _rows)
         if (_entered(r) > 0 && r.locationId != null)
           {'requisitionLineId': r.line.id, 'stockLocationId': r.locationId, 'quantityIssued': _entered(r)},
     ];
-    Navigator.pop(context, IssueSubmission(_received.text.trim(), _remarks.text.trim(), lines));
+    final stores = await _storesPad.currentState!.capture();
+    final recipient = await _recipientPad.currentState!.capture();
+    final witness = _withWitness ? await _witnessPad.currentState!.capture() : null;
+    if (!mounted) return;
+    Navigator.pop(
+      context,
+      IssueSubmission(_received.text.trim(), _remarks.text.trim(), lines,
+          storesSignature: stores,
+          recipientSignature: recipient,
+          witnessName: _withWitness ? _witness.text.trim() : '',
+          witnessSignature: witness),
+    );
   }
 
   @override
@@ -194,13 +234,42 @@ class _IssueDialogState extends State<_IssueDialog> {
               ),
               const SizedBox(height: 12),
               TextField(controller: _remarks, decoration: const InputDecoration(labelText: 'Remarks')),
+              const Divider(height: 28),
+              Text('Issue note (FRM-51)', style: t.titleSmall),
+              const SizedBox(height: 4),
+              Text('You sign as the Stores Controller, and the person collecting the items countersigns on this screen.',
+                  style: t.labelMedium),
+              const SizedBox(height: 10),
+              const Text('Stores Controller'),
+              const SizedBox(height: 4),
+              SignatureField(key: _storesPad, onChanged: (v) => setState(() => _storesSigned = v)),
+              const SizedBox(height: 12),
+              Text(_received.text.trim().isEmpty ? 'Recipient countersigns' : '${_received.text.trim()} countersigns'),
+              const SizedBox(height: 4),
+              SignatureField(key: _recipientPad, onChanged: (v) => setState(() => _recipientSigned = v)),
+              const SizedBox(height: 8),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                value: _withWitness,
+                onChanged: (v) => setState(() => _withWitness = v ?? false),
+                title: const Text('A witness also signs'),
+              ),
+              if (_withWitness) ...[
+                TextField(
+                  controller: _witness,
+                  onChanged: (_) => setState(() {}),
+                  decoration: const InputDecoration(labelText: 'Witness name *'),
+                ),
+                const SizedBox(height: 8),
+                SignatureField(key: _witnessPad, onChanged: (v) => setState(() => _witnessSigned = v)),
+              ],
             ],
           ]),
         ),
       ),
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-        FilledButton(onPressed: _valid ? _submit : null, child: const Text('Issue')),
+        FilledButton(onPressed: _valid ? _submit : null, child: Text(_busy ? 'Signing...' : 'Sign and issue')),
       ],
     );
   }

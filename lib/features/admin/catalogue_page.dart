@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models.dart';
 import '../../core/state.dart';
+import 'stock_levels_dialog.dart';
 import '../../core/widgets.dart';
 
 /// Item departments, categories and items (the catalogue requisitions pick from).
@@ -79,7 +80,8 @@ class CataloguePage extends ConsumerWidget {
                         uom: v['uom']!,
                         categoryId: int.parse(v['cat']!),
                         minLevel: double.parse(v['min']!),
-                        reorderLevel: double.parse(v['reorder']!)),
+                        reorderLevel: double.parse(v['reorder']!),
+                        maxLevel: double.parse(v['max']!)),
                     'Item added.');
               }
             },
@@ -168,11 +170,12 @@ class _ItemDialogState extends State<_ItemDialog> {
   final _uom = TextEditingController(text: 'each');
   final _min = TextEditingController(text: '0');
   final _reorder = TextEditingController(text: '0');
+  final _max = TextEditingController(text: '0');
   late int _cat = widget.cats.first.id;
 
   @override
   void dispose() {
-    for (final c in [_code, _name, _desc, _uom, _min, _reorder]) {
+    for (final c in [_code, _name, _desc, _uom, _min, _reorder, _max]) {
       c.dispose();
     }
     super.dispose();
@@ -180,7 +183,8 @@ class _ItemDialogState extends State<_ItemDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final ok = _code.text.trim().isNotEmpty && _name.text.trim().isNotEmpty && _uom.text.trim().isNotEmpty;
+    final levels = levelsProblem(double.tryParse(_min.text), double.tryParse(_reorder.text), double.tryParse(_max.text));
+    final ok = _code.text.trim().isNotEmpty && _name.text.trim().isNotEmpty && _uom.text.trim().isNotEmpty && levels == null;
     return AlertDialog(
       title: const Text('New item'),
       content: SizedBox(
@@ -204,10 +208,13 @@ class _ItemDialogState extends State<_ItemDialog> {
             TextField(controller: _uom, onChanged: (_) => setState(() {}), decoration: const InputDecoration(labelText: 'Unit of measure *')),
             const SizedBox(height: 10),
             Row(children: [
-              Expanded(child: TextField(controller: _min, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Minimum level'))),
+              Expanded(child: TextField(controller: _min, onChanged: (_) => setState(() {}), keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Minimum level *'))),
               const SizedBox(width: 8),
-              Expanded(child: TextField(controller: _reorder, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Reorder level'))),
+              Expanded(child: TextField(controller: _reorder, onChanged: (_) => setState(() {}), keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Reorder level *'))),
+              const SizedBox(width: 8),
+              Expanded(child: TextField(controller: _max, onChanged: (_) => setState(() {}), keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Maximum level *'))),
             ]),
+            if (levels != null) Padding(padding: const EdgeInsets.only(top: 6), child: Text(levels, style: TextStyle(color: Theme.of(context).colorScheme.error))),
           ]),
         ),
       ),
@@ -224,6 +231,7 @@ class _ItemDialogState extends State<_ItemDialog> {
             'uom': _uom.text.trim(),
             'min': '${double.tryParse(_min.text) ?? 0}',
             'reorder': '${double.tryParse(_reorder.text) ?? 0}',
+            'max': '${double.tryParse(_max.text) ?? 0}',
           }),
           child: const Text('Add'),
         ),

@@ -96,6 +96,7 @@ class _PoDetailPageState extends ConsumerState<PoDetailPage> {
                     Fact('Supplier', o.supplier),
                     Fact('Contact', o.contact),
                     Fact('Purchase request', o.prNumber),
+                    Fact('Requisition', o.reqNumber.isEmpty ? 'Restock' : o.reqNumber),
                     Fact('Order date', o.orderDate == null ? '' : dmy(o.orderDate!)),
                     Fact('Expected', o.expected == null ? '' : dmy(o.expected!)),
                     Fact('Deliver to', o.deliveryLocation),

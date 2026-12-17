@@ -30,6 +30,7 @@ import '../features/requisitions/new_requisition_page.dart';
 import '../features/requisitions/requisition_detail_page.dart';
 import '../features/requisitions/requisitions_page.dart';
 import '../features/stock/stock_page.dart';
+import '../features/stock/usage_page.dart';
 import 'shell.dart';
 import 'state.dart';
 
@@ -96,6 +97,7 @@ final routerProvider = Provider<GoRouter>((ref) {
             builder: (_, s) => GrvDetailPage(id: int.tryParse(s.pathParameters['id'] ?? '') ?? 0),
           ),
           GoRoute(path: '/app/stock', builder: (_, __) => const StockPage()),
+          GoRoute(path: '/app/usage', builder: (_, __) => const UsagePage()),
           GoRoute(path: '/app/catalogue', builder: (_, __) => const CataloguePage()),
           GoRoute(path: '/app/departments', builder: (_, __) => const DepartmentsPage()),
           GoRoute(path: '/app/categories', builder: (_, __) => const CategoriesPage()),

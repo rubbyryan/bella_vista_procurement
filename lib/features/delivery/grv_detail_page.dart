@@ -73,6 +73,8 @@ class _GrvDetailPageState extends ConsumerState<GrvDetailPage> {
                   const SizedBox(height: 12),
                   Wrap(spacing: 32, runSpacing: 8, children: [
                     Fact('Purchase order', g.poNumber),
+                    Fact('Purchase request', g.prNumber),
+                    Fact('Requisition', g.reqNumber.isEmpty ? 'Restock' : g.reqNumber),
                     Fact('Supplier', g.supplier),
                     Fact('Delivery note', g.deliveryNote),
                     Fact('Delivery date', g.deliveryDate == null ? '' : dmy(g.deliveryDate!)),

@@ -29,16 +29,17 @@ const _dep = NavItem('/app/departments', 'Departments', Icons.apartment_rounded)
 const _cats = NavItem('/app/categories', 'Categories', Icons.folder_copy_rounded);
 const _iss = NavItem('/app/issues', 'Stock issues', Icons.outbox_rounded);
 const _bal = NavItem('/app/balances', 'Stock balances', Icons.inventory_rounded);
+const _use = NavItem('/app/usage', 'Usage', Icons.insights_rounded);
 const _catalogue = NavItem('/app/items', 'Catalogue', Icons.menu_book_rounded); // read-only view for requesters
 const _usr = NavItem('/app/users', 'Users', Icons.group_rounded);
 const _hol = NavItem('/app/holidays', 'Holidays', Icons.event_busy_rounded);
 const _set = NavItem('/app/settings', 'Settings', Icons.settings_rounded);
 
 /// Every page except user administration.
-const _everything = [_dash, _req, _pur, _pay, _adv, _del, _stock, _bal, _iss, _cat, _dep, _cats, _items, _locs, _set];
+const _everything = [_dash, _req, _pur, _pay, _adv, _del, _stock, _bal, _use, _iss, _cat, _dep, _cats, _items, _locs, _set];
 
 /// The same, with petty cash for its custodian (OM), the HOA and the approvers.
-const _withPettyCash = [_dash, _req, _pur, _pay, _adv, _petty, _del, _stock, _bal, _iss, _cat, _dep, _cats, _items, _locs, _set];
+const _withPettyCash = [_dash, _req, _pur, _pay, _adv, _petty, _del, _stock, _bal, _use, _iss, _cat, _dep, _cats, _items, _locs, _set];
 
 /// Menu items depend on the role. Stores, Head, Operations Manager, OD1, OD2, the
 /// Responsible Authority and the Head Office Admin see every page; only the Stores Controller can

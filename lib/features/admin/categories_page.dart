@@ -58,11 +58,7 @@ class _CategoriesPageState extends ConsumerState<CategoriesPage> with SingleTick
           ? 'Categories group items inside a department. They can be edited or deactivated, never deleted.'
           : 'Item categories (view only).',
       actions: [
-        IconButton(
-          tooltip: 'Reload',
-          onPressed: () => refreshAll(ref),
-          icon: const Icon(Icons.refresh_rounded),
-        ),
+        RefreshAction(watching: [categoriesP, departmentsP], onPressed: () => refreshAll(ref)),
       ],
       children: [
         Panel(

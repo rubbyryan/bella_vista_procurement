@@ -65,8 +65,9 @@ class _RequisitionDetailPageState extends ConsumerState<RequisitionDetailPage> {
           value: one,
           onRetry: () => ref.invalidate(requisitionByIdP(widget.id)),
           builder: (r) {
-            if (me.role == Role.requester && !me.owns(r.officer)) {
-              return const Panel(child: Text('You can only view your own requisitions.'));
+            if (me.role == Role.requester && !me.owns(r.officer) &&
+                me.department.trim().toLowerCase() != r.department.trim().toLowerCase()) {
+              return const Panel(child: Text('You can only view your own department\'s requisitions.'));
             }
             return _body(me, r, issues,
                 latestPrFor(r.id, prs), onHandByItem(bal), _toSign(me, r, prs, pos, grvs));
@@ -104,8 +105,13 @@ class _RequisitionDetailPageState extends ConsumerState<RequisitionDetailPage> {
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
             Text(r.number, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 18)),
-            StatePill(r.status),
+            if (r.restock) const StatusChip('Stores restock', StatusKind.neutral) else StatePill(r.status),
           ]),
+          if (r.restock) ...[
+            const SizedBox(height: 8),
+            Text('Raised by Stores with a restock purchase request${pr == null ? '' : ' (${pr.number})'}. '
+                'The goods go straight into stock, so there is nothing to issue.'),
+          ],
           const SizedBox(height: 12),
           Wrap(spacing: 32, runSpacing: 8, children: [
             Fact('Department', r.department),
@@ -119,7 +125,7 @@ class _RequisitionDetailPageState extends ConsumerState<RequisitionDetailPage> {
         ]),
       ),
       const SizedBox(height: 16),
-      Panel(title: 'Progress', child: RequisitionSteps(r)),
+      if (!r.restock) Panel(title: 'Progress', child: RequisitionSteps(r)),
       for (final g in toSign) ...[
         const SizedBox(height: 16),
         SignForGoodsPanel(g, key: ValueKey(g.id)),
@@ -314,7 +320,7 @@ class _RequisitionDetailPageState extends ConsumerState<RequisitionDetailPage> {
     if (!mounted) return;
     final res = await showIssueStockDialog(context, requisition: r, issuedByLine: issuedByLine, balances: balances);
     if (res == null || !mounted) return;
-    await _run(() => ref.read(repoProvider).issueStock(r.id, me.name, res.receivedBy, res.remarks, res.lines),
+    await _run(() => ref.read(repoProvider).issueStock(r.id, res),
         'Stock issued. The issue note is listed below.');
   }
 

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api.dart';
+import '../../core/password_rule.dart';
 import '../../core/state.dart';
 import '../../core/theme/bv_theme.dart';
 import '../../core/user_store.dart';
@@ -203,11 +204,13 @@ class _UsersPageState extends ConsumerState<UsersPage> {
       title: 'Users & roles',
       subtitle: 'Create accounts, assign roles and departments, and deactivate users.',
       actions: [
-        OutlinedButton.icon(
-          style: canvasOutlined(context),
-          onPressed: () => ref.invalidate(usersP),
-          icon: const Icon(Icons.refresh_rounded),
-          label: const Text('Refresh'),
+        RefreshAction(
+          watching: [usersP],
+          onPressed: () {
+            ref.invalidate(usersP);
+            ref.invalidate(userByIdP); // the open account too
+          },
+          label: 'Refresh',
         ),
         FilledButton.icon(
           style: ctaStyle(context),
@@ -320,11 +323,33 @@ class _UserFormState extends ConsumerState<_UserForm> {
     return null;
   }
 
-  // The server only requires 8+ characters (and a password when creating).
+  // Same rule as the server: capital letter, number and special character (and required when creating).
   String? _passwordRule(String? v) {
     final s = v ?? '';
     if (s.isEmpty) return _creating ? 'Required' : null;
-    return s.length < 8 ? 'At least 8 characters' : null;
+    return passwordProblem(s);
+  }
+
+  String? _phoneRule(String? v) {
+    final s = (v ?? '').trim();
+    if (s.isEmpty) return 'Required';
+    if (!RegExp(r'^\+?[0-9 ()-]{7,20}$').hasMatch(s)) return 'Enter a valid phone number, e.g. +263 77 123 4567';
+    return null;
+  }
+
+  Widget _strength(String pw) {
+    final score = passwordScore(pw);
+    final ok = passwordProblem(pw) == null;
+    final cs = Theme.of(context).colorScheme;
+    final col = ok ? cs.tertiary : (score >= 3 ? Colors.orange : cs.error);
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Row(children: [
+        Expanded(child: LinearProgressIndicator(value: score / 4, color: col, minHeight: 4)),
+        const SizedBox(width: 8),
+        Text(ok ? 'Strong' : (score >= 3 ? 'Almost' : 'Weak'), style: TextStyle(color: col, fontSize: 12)),
+      ]),
+    );
   }
 
   UserForm _formValues() => UserForm(
@@ -495,7 +520,8 @@ class _UserFormState extends ConsumerState<_UserForm> {
           controller: _phone,
           enabled: enabled,
           keyboardType: TextInputType.phone,
-          decoration: const InputDecoration(labelText: 'Phone number (optional)', hintText: '+263 77 123 4567'),
+          decoration: const InputDecoration(labelText: 'Phone number', hintText: '+263 77 123 4567'),
+          validator: _phoneRule,
         ),
         const SizedBox(height: 12),
         DropdownButtonFormField<String>(
@@ -518,7 +544,9 @@ class _UserFormState extends ConsumerState<_UserForm> {
         TextFormField(
           controller: _job,
           enabled: enabled,
-          decoration: const InputDecoration(labelText: 'Job title (optional)'),
+          maxLength: 100,
+          decoration: const InputDecoration(labelText: 'Job title', counterText: ''),
+          validator: _required,
         ),
         const SizedBox(height: 12),
         TextFormField(
@@ -527,7 +555,8 @@ class _UserFormState extends ConsumerState<_UserForm> {
           obscureText: !_showPw,
           decoration: InputDecoration(
             labelText: _creating ? 'Password' : 'New password (optional)',
-            helperText: _creating ? 'At least 8 characters' : 'Leave blank to keep the current password',
+            helperText: _creating ? kPasswordRule : 'Leave blank to keep the current password. $kPasswordRule',
+            helperMaxLines: 2,
             suffixIcon: IconButton(
               tooltip: _showPw ? 'Hide password' : 'Show password',
               onPressed: () => setState(() => _showPw = !_showPw),
@@ -535,7 +564,9 @@ class _UserFormState extends ConsumerState<_UserForm> {
             ),
           ),
           validator: _passwordRule,
+          onChanged: (_) => setState(() {}),
         ),
+        if (_password.text.isNotEmpty) _strength(_password.text),
         if (_creating && _roleCode == kSystemAdmin) ...[
           const SizedBox(height: 8),
           Text('System Administrator accounts start inactive until a SUPER_ADMIN activates them.',

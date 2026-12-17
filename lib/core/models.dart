@@ -98,6 +98,7 @@ class Item {
     this.description = '',
     this.categoryId = 0,
     this.active = true,
+    this.maxLevel = 0,
   });
   factory Item.fromJson(Map<String, dynamic> j) {
     final c = _m(j['category']);
@@ -111,6 +112,7 @@ class Item {
       departmentName: _s(j['departmentName'] ?? d?['name']),
       minLevel: _d(j['minimumStockLevel']),
       reorderLevel: _d(j['reorderLevel']),
+      maxLevel: j['maximumStockLevel'] == null ? 0 : _d(j['maximumStockLevel']),
       description: _s(j['description']),
       categoryId: _i(j['categoryId'] ?? c?['id']),
       active: j['active'] is bool ? j['active'] as bool : true,
@@ -119,6 +121,9 @@ class Item {
   final String description;
   final int categoryId;
   final bool active;
+  final double maxLevel;
+  /// Minimum, reorder and maximum all set above 0, in order (correction of 17 December).
+  bool get levelsSet => minLevel > 0 && reorderLevel >= minLevel && maxLevel >= reorderLevel;
   final int id;
   final String code;
   final String name;
@@ -309,8 +314,11 @@ class Requisition {
     required this.omDate,
     required this.lines,
     this.budgetLine = '',
+    this.restock = false,
   });
   final String budgetLine;
+  /// A Stores restock requisition, made with a restock purchase request: nothing to issue.
+  final bool restock;
   factory Requisition.fromJson(Map<String, dynamic> j) => Requisition(
         id: _i(j['id']),
         number: _s(j['requisitionNumber']),
@@ -328,6 +336,7 @@ class Requisition {
         omComments: _sn(j['operationsManagerComments']),
         omDate: _dt(j['operationsManagerApprovalDate']),
         lines: _l(j['items'], ReqLine.fromJson),
+        restock: j['restock'] == true,
       );
   final int id;
   final String number;
@@ -373,12 +382,20 @@ class IssueLine {
 
 class StockIssue {
   StockIssue(this.id, this.number, this.requisitionId, this.issuedBy, this.receivedBy, this.date, this.remarks, this.lines,
-      [this.requisitionNumber = '']);
+      [this.requisitionNumber = '', this.storesSignatureId, this.recipientSignatureId, this.witnessName = '',
+      this.witnessSignatureId]);
   factory StockIssue.fromJson(Map<String, dynamic> j) => StockIssue(
       _i(j['id']), _s(j['issueNumber']), _i(_m(j['requisition'])?['id']), _s(j['issuedBy']), _s(j['receivedBy']),
       _dt(j['issueDate']), _s(j['remarks']), _l(j['items'], IssueLine.fromJson),
-      _s(_m(j['requisition'])?['requisitionNumber']));
+      _s(_m(j['requisition'])?['requisitionNumber']),
+      j['storesSignatureId'] == null ? null : _i(j['storesSignatureId']),
+      j['recipientSignatureId'] == null ? null : _i(j['recipientSignatureId']),
+      _s(j['witnessName']),
+      j['witnessSignatureId'] == null ? null : _i(j['witnessSignatureId']));
   final String requisitionNumber;
+  /// Issue note FRM-51 signatures; null on issues from before signed issue notes.
+  final int? storesSignatureId, recipientSignatureId, witnessSignatureId;
+  final String witnessName;
   final int id;
   final String number;
   final int requisitionId;
@@ -390,7 +407,7 @@ class StockIssue {
 }
 
 // ---------------------------------------------------------------------------
-// Purchase request (BVC-BOP-PROC-003): Stock Controller > Headmaster (restock only)
+// Purchase request (BVC-BOP-PROC-003): Stock Controller > Headmaster (every request, s.7)
 // > OM > OD1 + OD2 above USD 300 > RA above USD 1,000 or outside budget.
 // Every approval is signed; the server decides which signatures are needed.
 // ---------------------------------------------------------------------------
@@ -596,7 +613,9 @@ class PurchaseRequest {
       : ['OPERATIONS_MANAGER', if (total > 300) ...['OD1', 'OD2'], if (total > 1000) 'RA'];
 
   /// Written quotations needed before an order (BVC-BOP-PROC-003 s.3.4).
-  int get quotationsNeeded => total >= 500 ? 3 : 1;
+  /// PROC-003 s.3.4: three written quotations at USD 500 and over; below that none are required
+  /// (KIT-017 s.3.5: the invoice or receipt and the GRV are the documents).
+  int get quotationsNeeded => total >= 500 ? 3 : 0;
 
   bool get needsRa => chain.contains('RA');
   bool get isApproved => status == 'APPROVED' || status == 'CONVERTED_TO_PO' || status == 'CONVERTED_TO_ADVANCE';
@@ -633,6 +652,7 @@ class PurchaseOrder {
     required this.number,
     required this.prId,
     required this.prNumber,
+    this.reqNumber = '',
     required this.supplier,
     required this.contact,
     required this.orderDate,
@@ -661,6 +681,7 @@ class PurchaseOrder {
       number: _s(j['orderNumber']),
       prId: _i(p?['id']),
       prNumber: _s(p?['requestNumber']),
+      reqNumber: _s(j['requisitionNumber'] ?? p?['requisitionNumber']),
       budgetLine: _s(p?['budgetLine']),
       bucket: _s(p?['bucket']),
       ledgerLine: _s(p?['ledgerLine']),
@@ -684,6 +705,8 @@ class PurchaseOrder {
   final String number;
   final int prId;
   final String prNumber;
+  /// The requisition the purchase request came from; empty for a restock.
+  final String reqNumber;
   final String supplier;
   final String contact;
   final DateTime? orderDate;
@@ -749,6 +772,8 @@ class Grv {
     required this.number,
     required this.poId,
     required this.poNumber,
+    this.prNumber = '',
+    this.reqNumber = '',
     required this.supplier,
     required this.deliveryNote,
     required this.deliveryDate,
@@ -780,6 +805,8 @@ class Grv {
       number: _s(j['grvNumber']),
       poId: _i(p?['id']),
       poNumber: _s(p?['orderNumber']),
+      prNumber: _s(j['purchaseRequestNumber']),
+      reqNumber: _s(j['requisitionNumber']),
       supplier: _s(j['supplierName'] ?? p?['supplierName']),
       deliveryNote: _s(j['deliveryNoteNumber']),
       deliveryDate: _dt(j['deliveryDate']),
@@ -809,6 +836,8 @@ class Grv {
   final String number;
   final int poId;
   final String poNumber;
+  /// Purchase request and requisition behind the order (requisition empty for a restock).
+  final String prNumber, reqNumber;
   final String supplier;
   final String deliveryNote;
   final DateTime? deliveryDate;
@@ -832,9 +861,18 @@ class Grv {
 // Quotations, three-way match, payment vouchers and HP4
 // ---------------------------------------------------------------------------
 class Quotation {
-  Quotation(this.id, this.supplier, this.contact, this.amount, this.reference, this.notes, this.by);
-  factory Quotation.fromJson(Map<String, dynamic> j) => Quotation(_i(j['id']), _s(j['supplierName']),
-      _s(j['supplierContact']), _d(j['amount']), _s(j['reference']), _s(j['notes']), _s(_m(j['recordedBy'])?['fullName']));
+  Quotation(this.id, this.supplier, this.contact, this.amount, this.reference, this.notes, this.by,
+      [this.fileName = '', this.fileType = '', this.fileSize = 0]);
+  factory Quotation.fromJson(Map<String, dynamic> j) {
+    final a = _m(j['attachment']);
+    return Quotation(_i(j['id']), _s(j['supplierName']), _s(j['supplierContact']), _d(j['amount']), _s(j['reference']),
+        _s(j['notes']), _s(_m(j['recordedBy'])?['fullName']),
+        _s(a?['fileName']), _s(a?['contentType']), a == null ? 0 : _i(a['sizeBytes']));
+  }
+  /// The written quotation (PDF or photo); empty when none is attached.
+  final String fileName, fileType;
+  final int fileSize;
+  bool get hasFile => fileName.isNotEmpty;
   final int id;
   final String supplier;
   final String contact;
@@ -929,6 +967,8 @@ class PaymentVoucher {
     this.purpose = 'SUPPLIER_INVOICE',
     this.advanceId,
     this.pettyCashRequestId,
+    this.prNumber = '',
+    this.reqNumber = '',
   });
   factory PaymentVoucher.fromJson(Map<String, dynamic> j) {
     final sig = _m(j['payeeSignature']);
@@ -965,6 +1005,8 @@ class PaymentVoucher {
       purpose: j['purpose'] == null ? 'SUPPLIER_INVOICE' : _s(j['purpose']),
       advanceId: j['advanceId'] == null ? null : _i(j['advanceId']),
       pettyCashRequestId: j['pettyCashRequestId'] == null ? null : _i(j['pettyCashRequestId']),
+      prNumber: _s(j['purchaseRequestNumber']),
+      reqNumber: _s(j['requisitionNumber']),
     );
   }
   final int id;
@@ -990,6 +1032,8 @@ class PaymentVoucher {
   /// SUPPLIER_INVOICE, PURCHASE_ADVANCE or PETTY_CASH.
   final String purpose;
   final int? advanceId, pettyCashRequestId;
+  /// Supplier invoices: the purchase request and requisition behind the order.
+  final String prNumber, reqNumber;
   bool get isSupplierInvoice => purpose == 'SUPPLIER_INVOICE';
   String get purposeLabel => switch (purpose) {
         'PURCHASE_ADVANCE' => 'Purchase advance',
@@ -1045,6 +1089,54 @@ class Holder {
   Holder(this.username, this.name, this.role);
   factory Holder.fromJson(Map<String, dynamic> j) => Holder(_s(j['username']), _s(j['fullName']), _s(j['role']));
   final String username, name, role;
+}
+
+class DeptUsage {
+  DeptUsage(this.department, this.issued);
+  factory DeptUsage.fromJson(Map<String, dynamic> j) => DeptUsage(_s(j['department']), _d(j['issued']));
+  final String department;
+  final double issued;
+}
+
+/// One item in the usage report (GET /reports/usage).
+class ItemUsage {
+  ItemUsage({
+    required this.itemId, required this.code, required this.name, required this.uom, required this.category,
+    required this.issued, required this.perMonth, required this.onHand, required this.reorderLevel,
+    required this.daysOfCover, required this.needed, required this.toBuy, required this.belowReorder,
+    required this.byDepartment,
+  });
+  factory ItemUsage.fromJson(Map<String, dynamic> j) => ItemUsage(
+        itemId: _i(j['itemId']),
+        code: _s(j['itemCode']),
+        name: _s(j['itemName']),
+        uom: _s(j['unitOfMeasure']),
+        category: _s(j['category']),
+        issued: _d(j['issued']),
+        perMonth: _d(j['perMonth']),
+        onHand: _d(j['onHand']),
+        reorderLevel: _d(j['reorderLevel']),
+        daysOfCover: j['daysOfCover'] == null ? null : _i(j['daysOfCover']),
+        needed: _d(j['neededForPeriod']),
+        toBuy: _d(j['toBuy']),
+        belowReorder: j['belowReorder'] == true,
+        byDepartment: _l(j['byDepartment'], DeptUsage.fromJson),
+      );
+  final int itemId;
+  final String code, name, uom, category;
+  final double issued, perMonth, onHand, reorderLevel, needed, toBuy;
+  final int? daysOfCover;
+  final bool belowReorder;
+  final List<DeptUsage> byDepartment;
+}
+
+class UsageReport {
+  UsageReport(this.from, this.to, this.days, this.forDays, this.items);
+  factory UsageReport.fromJson(Map<String, dynamic> j) => UsageReport(
+      _dt(j['from']), _dt(j['to']), _i(j['days']), _i(j['forDays']), _l(j['items'], ItemUsage.fromJson));
+  final DateTime? from, to;
+  final int days, forDays;
+  final List<ItemUsage> items;
 }
 
 class Holiday {

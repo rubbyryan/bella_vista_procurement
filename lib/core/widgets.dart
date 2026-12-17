@@ -46,6 +46,54 @@ ButtonStyle canvasOutlined(BuildContext c) {
   return OutlinedButton.styleFrom(foregroundColor: col, side: BorderSide(color: col));
 }
 
+/// A Refresh button that spins while the lists it reloads are loading again.
+/// Riverpod keeps the old list on screen during a reload, so without this nothing shows that
+/// anything happened. It spins for at least half a second so a quick reload is still seen.
+class RefreshAction extends ConsumerStatefulWidget {
+  const RefreshAction({super.key, required this.watching, required this.onPressed, this.label});
+
+  /// The providers whose reload the button shows.
+  final List<ProviderListenable<AsyncValue<Object?>>> watching;
+  final VoidCallback onPressed;
+
+  /// With a label: an outlined button on the canvas. Without: an icon button.
+  final String? label;
+
+  @override
+  ConsumerState<RefreshAction> createState() => _RefreshActionState();
+}
+
+class _RefreshActionState extends ConsumerState<RefreshAction> {
+  bool _minSpin = false;
+
+  void _press() {
+    setState(() => _minSpin = true);
+    widget.onPressed();
+    Future.delayed(const Duration(milliseconds: 500), () {
+      if (mounted) setState(() => _minSpin = false);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final loading = widget.watching.map((p) => ref.watch(p)).any((v) => v.isLoading);
+    final busy = loading || _minSpin;
+    final col = widget.label == null ? IconTheme.of(context).color : onCanvas(context);
+    final icon = busy
+        ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: col))
+        : const Icon(Icons.refresh_rounded);
+    if (widget.label == null) {
+      return IconButton(tooltip: busy ? 'Reloading…' : 'Reload', onPressed: busy ? null : _press, icon: icon);
+    }
+    return OutlinedButton.icon(
+      style: canvasOutlined(context),
+      onPressed: busy ? null : _press,
+      icon: icon,
+      label: Text(busy ? 'Refreshing…' : widget.label!),
+    );
+  }
+}
+
 ButtonStyle dangerOutlined(BuildContext c) {
   final e = Theme.of(c).colorScheme.error;
   return OutlinedButton.styleFrom(foregroundColor: e, side: BorderSide(color: e));

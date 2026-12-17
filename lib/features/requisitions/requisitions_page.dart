@@ -15,6 +15,7 @@ class RequisitionsPage extends ConsumerStatefulWidget {
 class _RequisitionsPageState extends ConsumerState<RequisitionsPage> {
   String? _filter;
   String _q = '';
+  bool _mineOnly = false; // requesters: only the ones they raised
 
   static const _pending = ['NEW', 'STORES_REVIEW', 'PENDING_HEAD_APPROVAL', 'PENDING_OM_APPROVAL'];
   static const _issue = ['READY_FOR_ISSUE', 'PARTIALLY_ISSUED'];
@@ -37,9 +38,11 @@ class _RequisitionsPageState extends ConsumerState<RequisitionsPage> {
     final canCreate = isRequester; // only a Requester can raise a requisition
 
     return PageBody(
-      title: isRequester ? 'My requisitions' : 'Item requisitions',
+      title: isRequester ? 'Department requisitions' : 'Item requisitions',
       subtitle: isRequester
-          ? '${me.department.isEmpty ? '' : 'Department: ${me.department}. '}Only your own requisitions are shown.'
+          ? (me.department.isEmpty
+              ? 'Your account has no department. Ask the System Administrator to set one.'
+              : 'Requisitions for ${me.department}: yours and your colleagues\'.')
           : 'Requester > Stores check > Headmaster > Operations Manager > Issue. Items not in stock go to a purchase request.',
       actions: [
         if (canCreate)
@@ -55,8 +58,8 @@ class _RequisitionsPageState extends ConsumerState<RequisitionsPage> {
           value: data,
           onRetry: () => ref.invalidate(requisitionsP),
           builder: (everything) {
-            // A requester only ever sees their own requisitions.
-            final all = isRequester
+            // The server sends a requester only their department's requisitions.
+            final all = isRequester && _mineOnly
                 ? everything.where((r) => me.owns(r.officer)).toList()
                 : everything;
             final q = _q.trim().toLowerCase();
@@ -71,6 +74,12 @@ class _RequisitionsPageState extends ConsumerState<RequisitionsPage> {
                       label: Text('$f ${all.where((r) => _match(r, f)).length}'),
                       selected: filter == f,
                       onSelected: (_) => setState(() => _filter = f),
+                    ),
+                  if (isRequester)
+                    FilterChip(
+                      label: const Text('Only mine'),
+                      selected: _mineOnly,
+                      onSelected: (v) => setState(() => _mineOnly = v),
                     ),
                   SizedBox(
                     width: 240,

@@ -105,6 +105,20 @@ class _NewRequisitionPageState extends ConsumerState<NewRequisitionPage> {
         children: const [Panel(child: Text('Only a Requester can create a requisition.'))],
       );
     }
+    if (me.department.trim().isEmpty) {
+      return PageBody(
+        title: 'New item requisition',
+        actions: [
+          OutlinedButton(style: canvasOutlined(context), onPressed: () => context.go('/app/requisitions'), child: const Text('Back')),
+        ],
+        children: const [
+          Panel(
+            child: Text('Your account has no department, so you cannot raise a requisition yet. Ask the System '
+                'Administrator to set your department, then sign out and back in.'),
+          ),
+        ],
+      );
+    }
     final items = ref.watch(itemsP);
     final bal = ref.watch(balancesP);
     final onHand = bal.valueOrNull == null ? <int, double>{} : onHandByItem(bal.valueOrNull!);

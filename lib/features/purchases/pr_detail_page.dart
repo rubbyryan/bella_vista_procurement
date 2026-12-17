@@ -115,7 +115,7 @@ class _PrDetailPageState extends ConsumerState<PrDetailPage> {
     if (yes && mounted) await _run(() => ref.read(repoProvider).cancelPurchaseRequest(p.id), 'Purchase request cancelled.');
   }
 
-  Future<void> _createPo(Session me, PurchaseRequest p, Map<int, double> ordered, Quotation quote) async {
+  Future<void> _createPo(Session me, PurchaseRequest p, Map<int, double> ordered, Quotation? quote) async {
     final res = await showDialog<Map<String, dynamic>>(
       context: context,
       builder: (_) => _PoDialog(pr: p, ordered: ordered, me: me.name, quote: quote),
@@ -299,7 +299,9 @@ class _PrDetailPageState extends ConsumerState<PrDetailPage> {
           ]),
         ),
       ],
-      if (!isDraft) ...[
+      // Shown on drafts too: Stores attaches the quotations while preparing the request, so every
+      // signer sees them (correction of 17 December).
+      ...[
         const SizedBox(height: 16),
         QuotationsPanel(p, onUse: canPo && !_busy ? (q) => _createPo(me, p, ordered, q) : null),
       ],
@@ -366,7 +368,8 @@ List<Widget> _unsignedHistory(PurchaseRequest p) {
 // ---------------------------------------------------------------------------
 class _PoDialog extends StatefulWidget {
   const _PoDialog({required this.pr, required this.ordered, required this.me, required this.quote});
-  final Quotation quote;
+  /// Null below USD 500, where the supplier is typed in.
+  final Quotation? quote;
   final PurchaseRequest pr;
   final Map<int, double> ordered;
   final String me;
@@ -375,8 +378,8 @@ class _PoDialog extends StatefulWidget {
 }
 
 class _PoDialogState extends State<_PoDialog> {
-  late final _supplier = TextEditingController(text: widget.quote.supplier);
-  late final _contact = TextEditingController(text: widget.quote.contact);
+  late final _supplier = TextEditingController(text: widget.quote?.supplier ?? '');
+  late final _contact = TextEditingController(text: widget.quote?.contact ?? '');
   final _address = TextEditingController();
   final _location = TextEditingController(text: 'Bella Vista College, Mazowe');
   final _terms = TextEditingController();
@@ -407,7 +410,12 @@ class _PoDialogState extends State<_PoDialog> {
         width: 480,
         child: SingleChildScrollView(
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            TextField(controller: _supplier, readOnly: true, decoration: const InputDecoration(labelText: 'Supplier (from the quotation)')),
+            TextField(
+              controller: _supplier,
+              readOnly: widget.quote != null,
+              onChanged: (_) => setState(() {}),
+              decoration: InputDecoration(labelText: widget.quote != null ? 'Supplier (from the quotation)' : 'Supplier'),
+            ),
             const SizedBox(height: 8),
             TextField(controller: _contact, decoration: const InputDecoration(labelText: 'Supplier contact')),
             const SizedBox(height: 8),

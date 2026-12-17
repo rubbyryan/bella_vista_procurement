@@ -109,6 +109,11 @@ class _VoucherDetailPageState extends ConsumerState<VoucherDetailPage> {
             Fact('Pay to', v.payee),
             Fact('For', v.purposeLabel),
             Fact(v.isSupplierInvoice ? 'Invoice' : 'Reference', v.invoiceNumber),
+            if (v.isSupplierInvoice) ...[
+              Fact('Purchase order', v.poNumber),
+              Fact('Purchase request', v.prNumber),
+              Fact('Requisition', v.reqNumber.isEmpty ? 'Restock' : v.reqNumber),
+            ],
             if (v.isSupplierInvoice) Fact('Invoice date', v.invoiceDate == null ? '' : dmy(v.invoiceDate!)),
             Fact('Funded by', v.funding),
             Fact('Classification', v.expenditure == 'CAPEX' ? 'Capex' : 'Opex'),

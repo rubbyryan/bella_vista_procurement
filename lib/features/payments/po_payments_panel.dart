@@ -89,7 +89,7 @@ class VoucherRow extends StatelessWidget {
         ref: v.number,
         a: v.payee,
         b: v.isSupplierInvoice
-            ? '${v.poNumber} | invoice ${v.invoiceNumber} | ${v.funding}'
+            ? '${v.poNumber} | ${v.prNumber} | invoice ${v.invoiceNumber} | ${v.funding}'
             : '${v.purposeLabel} ${v.invoiceNumber} | ${v.funding}',
         amount: v.amount,
         date: v.raisedAt,
