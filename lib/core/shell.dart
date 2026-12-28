@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 
 import 'models.dart';
 import 'state.dart';
+import 'student_store.dart' show canSeeDiners, canSeeStudents, canSeeUniforms;
 import 'theme/bv_theme.dart';
 import 'widgets.dart';
 
@@ -23,6 +24,10 @@ const _pay = NavItem('/app/payments', 'Payments', Icons.payments_rounded);
 const _del = NavItem('/app/deliveries', 'Deliveries', Icons.local_shipping_rounded);
 const _adv = NavItem('/app/advances', 'Advances', Icons.handshake_rounded);
 const _petty = NavItem('/app/petty-cash', 'Petty cash', Icons.savings_rounded);
+const _students = NavItem('/app/students', 'Students', Icons.school_rounded);
+const _studentPay = NavItem('/app/student-payments', 'Student payments', Icons.point_of_sale_rounded);
+const _diners = NavItem('/app/diners', 'Student diners', Icons.restaurant_rounded);
+const _uniforms = NavItem('/app/uniforms', 'Uniforms', Icons.checkroom_rounded);
 const _stock = NavItem('/app/stock', 'Stock', Icons.inventory_2_rounded);
 const _cat = NavItem('/app/catalogue', 'Catalogue', Icons.category_rounded);
 const _items = NavItem('/app/items', 'Items', Icons.list_alt_rounded);
@@ -50,7 +55,22 @@ const _withPettyCash = [_dash, _req, _pur, _pay, _adv, _petty, _del, _stock, _ba
 /// Menu items depend on the role. Stores, Head, Operations Manager, OD1, OD2, the
 /// Responsible Authority and the Head Office Admin see every page; only the Stores Controller can
 /// change catalogue data, and only a Requester can create requisitions.
-List<NavItem> navFor(Role r) => switch (r) {
+///
+/// The student pages also depend on the account role ([roleCode]): the FRO, Chef and Boarding Master
+/// share the Requester screens. They come right after the dashboard for the FRO, last for the others.
+List<NavItem> navFor(Role r, [String roleCode = '']) {
+  final base = _navFor(r);
+  final extra = [
+    if (canSeeStudents(r, roleCode)) ...[_students, _studentPay],
+    if (canSeeUniforms(r)) _uniforms,
+    if (canSeeDiners(r, roleCode)) _diners,
+  ];
+  if (extra.isEmpty) return base;
+  final at = roleCode == 'FRO' ? 1 : base.indexOf(_set);
+  return [...base.take(at), ...extra, ...base.skip(at)];
+}
+
+List<NavItem> _navFor(Role r) => switch (r) {
   Role.requester => const [_dash, _req, _adv, _cats, _catalogue, _set], // their own advances only
   Role.stores => _everything,
   // The Operations Manager and Head of Accounts also get the management summary and the audit trail.
@@ -60,16 +80,16 @@ List<NavItem> navFor(Role r) => switch (r) {
   Role.admin => const [_dash, _mgmt, _usr, _roles, _sess, _hol, _audit, _set],
 };
 
-bool canOpen(Role r, String path) {
+bool canOpen(Role r, String path, [String roleCode = '']) {
   if (path.startsWith('/app/notifications')) return true; // everyone has a bell
-  final nav = navFor(r);
+  final nav = navFor(r, roleCode);
   // Receiving a delivery starts on the purchase order page, so anyone who
   // records deliveries (e.g. Security) may open a purchase order.
   if (path.startsWith('/app/purchase-orders/')) {
     return nav.any((n) => n.path == '/app/purchases' || n.path == '/app/deliveries');
   }
   if (path.startsWith('/app/purchase-')) return nav.any((n) => n.path == '/app/purchases');
-  return navFor(r).any((n) => path.startsWith(n.path));
+  return nav.any((n) => path.startsWith(n.path));
 }
 
 class AppShell extends ConsumerWidget {
@@ -88,7 +108,7 @@ class AppShell extends ConsumerWidget {
     final me = ref.watch(sessionProvider);
     if (me == null) return const Scaffold(body: SizedBox());
     final w = MediaQuery.sizeOf(context).width;
-    final items = navFor(me.role);
+    final items = navFor(me.role, me.roleCode);
     final isPhone = w < 600;
     // Phone bottom bar: up to 4 pages, then "More" (opens the full menu) when
     // the role has more pages than fit, otherwise "Me" (Settings).

@@ -28,7 +28,7 @@ class _RolesPageState extends ConsumerState<RolesPage> {
 
   @override
   Widget build(BuildContext context) {
-    final mine = ref.watch(sessionProvider)?.role;
+    final mine = guideForCode(ref.watch(sessionProvider)?.roleCode ?? '');
     final list = kRoleGuides.where(_matches).toList();
     return PageBody(
       title: 'Roles',
@@ -54,7 +54,7 @@ class _RolesPageState extends ConsumerState<RolesPage> {
           ),
         ),
         if (list.isEmpty) const Panel(child: Text('No role matches.')),
-        for (final g in list) RoleCard(g, highlight: g.appRole == mine),
+        for (final g in list) RoleCard(g, highlight: g == mine),
       ],
     );
   }
@@ -70,7 +70,7 @@ class RoleCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context);
-    final menus = navFor(g.appRole).map((n) => n.label).where((l) => l != 'Settings').toSet().toList();
+    final menus = navFor(g.appRole, g.code ?? '').map((n) => n.label).where((l) => l != 'Settings').toSet().toList();
     final accounts = g.accountRoles.map((r) => r.label).toList();
     return Panel(
       title: g.title,

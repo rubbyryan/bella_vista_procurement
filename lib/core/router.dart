@@ -36,6 +36,11 @@ import '../features/requisitions/requisition_detail_page.dart';
 import '../features/requisitions/requisitions_page.dart';
 import '../features/stock/stock_page.dart';
 import '../features/stock/usage_page.dart';
+import '../features/students/diners_page.dart';
+import '../features/students/student_money_page.dart';
+import '../features/students/student_page.dart';
+import '../features/students/students_page.dart';
+import '../features/students/uniforms_page.dart';
 import 'shell.dart';
 import 'state.dart';
 
@@ -53,7 +58,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       final loc = state.uri.path;
       if (loc.startsWith('/app')) {
         if (me == null) return '/auth';
-        if (!canOpen(me.role, loc)) return '/app/dashboard';
+        if (!canOpen(me.role, loc, me.roleCode)) return '/app/dashboard';
       } else if (loc == '/auth' && me != null) {
         return '/app/dashboard';
       }
@@ -96,6 +101,15 @@ final routerProvider = Provider<GoRouter>((ref) {
             path: '/app/petty-cash/requests/:id',
             builder: (_, s) => PettyRequestPage(id: int.tryParse(s.pathParameters['id'] ?? '') ?? 0),
           ),
+          GoRoute(path: '/app/students', builder: (_, __) => const StudentsPage()),
+          GoRoute(
+            path: '/app/students/:id',
+            builder: (_, s) => StudentPage(id: int.tryParse(s.pathParameters['id'] ?? '') ?? 0),
+          ),
+          GoRoute(path: '/app/student-payments', builder: (_, s) => StudentMoneyPage(
+              key: ValueKey(s.uri.queryParameters['tab']), initialTab: s.uri.queryParameters['tab'])),
+          GoRoute(path: '/app/diners', builder: (_, __) => const DinersPage()),
+          GoRoute(path: '/app/uniforms', builder: (_, __) => const UniformsPage()),
           GoRoute(path: '/app/deliveries', builder: (_, __) => const GrvsPage()),
           GoRoute(
             path: '/app/deliveries/:id',

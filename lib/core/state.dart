@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../features/issuing/issue_stock_dialog.dart';
 import 'api.dart';
 import 'models.dart';
+import 'student_store.dart' show refreshStudents;
 import 'user_store.dart' show roleLabel;
 
 // ---------------------------------------------------------------------------
@@ -635,6 +636,7 @@ void refreshAll(WidgetRef ref) {
   ref.invalidate(advanceByIdP);
   ref.invalidate(pettyRequestByIdP);
   ref.invalidate(managementP);
+  refreshStudents(ref);
 }
 
 /// yyyy-MM-dd for query parameters.

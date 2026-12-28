@@ -226,6 +226,7 @@ String statusLabel(String s) {
     'AWAITING_PAYMENT': 'Awaiting payment',
     'ISSUED': 'Issued',
     'OPEN': 'Awaiting receipt',
+    'PARTIALLY_PAID': 'Part paid',
     'PENDING_OD_APPROVAL': 'Pending OD1 / OD2',
     'RETURNED_TO_OM': 'Returned to OM',
     'STORES_REVIEW': 'Stores review',

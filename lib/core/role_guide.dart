@@ -10,6 +10,7 @@ class RoleGuide {
     required this.job,
     required this.can,
     required this.cannot,
+    this.code,
   });
 
   final Role appRole;
@@ -18,11 +19,36 @@ class RoleGuide {
   final List<String> can;
   final List<String> cannot;
 
+  /// Set when one account role has rights beyond the screen set it shares (the FRO).
+  final String? code;
+
   /// Account roles (as chosen on the Users page) that get this set of screens and rights.
-  List<BackendRole> get accountRoles => kBackendRoles.where((r) => r.appRole == appRole).toList();
+  List<BackendRole> get accountRoles => kBackendRoles
+      .where((r) => code != null ? r.code == code : r.appRole == appRole && !kRoleGuides.any((g) => g.code == r.code))
+      .toList();
 }
 
 const kRoleGuides = <RoleGuide>[
+  RoleGuide(
+    appRole: Role.requester,
+    code: 'FRO',
+    title: 'Finance & Registry Officer (FRO)',
+    job: 'Keeps the student records, invoices students and receipts what they pay.',
+    can: [
+      'Register students and update their details',
+      'Charge one student, or a whole class, from the price list',
+      'Invoice uniforms by item and size at the listed price',
+      'Receipt payments, one fee income type per receipt, and give change from the change imprest (FRM-76)',
+      'See the students allowed to eat each day (FRM-23)',
+      'Everything a Requester can do',
+    ],
+    cannot: [
+      'Set or change prices',
+      'Cancel an invoice or reverse a receipt (the OM does)',
+      'Hand over uniforms (Stores does, once paid)',
+      'Restore the change imprest alone (the OM confirms it)',
+    ],
+  ),
   RoleGuide(
     appRole: Role.requester,
     title: 'Requester',
@@ -56,6 +82,7 @@ const kRoleGuides = <RoleGuide>[
       'Record goods bought with a cash advance',
       'Manage items, stock levels, categories, locations and departments',
       'Receive, transfer and adjust stock; see the usage report',
+      'Hand over uniforms against a fully paid invoice, on a signed issue note (FRM-51)',
     ],
     cannot: [
       'Approve requisitions or purchase requests',
@@ -91,6 +118,8 @@ const kRoleGuides = <RoleGuide>[
       'Approve deliveries, which adds the stock, or reject them',
       'Authorise payment vouchers (alone up to USD 300)',
       'Give purchase cash advances against an approved purchase request',
+      'Set student prices, cancel unpaid student invoices and reverse wrong receipts, with a reason',
+      'Confirm the daily restoring of the change imprest',
       'Petty cash: request the USD 400 imprest, pay out, hand out cash, take receipts back, request top-ups',
       'See the management summary and the audit trail',
     ],
@@ -140,6 +169,8 @@ const kRoleGuides = <RoleGuide>[
       'Raise payment vouchers (FRM-07) after a delivery is approved, for no more than the goods received',
       'Pay authorised vouchers from HP4, with the payee signing; the voucher is stamped PAID',
       'Post money received into the HP4 fee income buckets',
+      'Get told what students have paid, and post it to HP4 when the money arrives',
+      'Set student prices; see student accounts and money received per fee income type',
       'Raise and pay vouchers for advances and petty cash; acquit advances',
       'See the management summary and the audit trail',
     ],
@@ -180,13 +211,18 @@ const kRoleGuides = <RoleGuide>[
 
 RoleGuide? guideForAppRole(Role r) {
   for (final g in kRoleGuides) {
-    if (g.appRole == r) return g;
+    if (g.appRole == r && g.code == null) return g;
   }
   return null;
 }
 
 /// The guide for an account role code such as CHEF or HOA.
-RoleGuide? guideForCode(String code) => guideForAppRole(appRoleFor(code));
+RoleGuide? guideForCode(String code) {
+  for (final g in kRoleGuides) {
+    if (g.code == code) return g;
+  }
+  return guideForAppRole(appRoleFor(code));
+}
 
 /// Rules that apply to everyone.
 const kRulesForEveryone = [
